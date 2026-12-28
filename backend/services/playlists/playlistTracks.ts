@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { trackVariantsEnabled } from "../../config/constants.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 
 export interface PlaylistTrackInput {
@@ -37,6 +39,8 @@ export interface PlaylistTrackInput {
   sourceAddedAt?: unknown;
   sourceVideoId?: unknown;
   sourceMetadata?: unknown;
+  variantKey?: unknown;
+  variantLabel?: unknown;
 }
 
 /** Date an import source reports for a track, or "unknown" when the source knows none. */
@@ -70,6 +74,14 @@ const normalizeAddedDates = (track: PlaylistTrackInput) => {
   return { ...(addedAt && { addedAt }), ...(sourceAddedAt && { sourceAddedAt }) };
 };
 
+const trackVariantExtras = (track: PlaylistTrackInput) => {
+  const variant = sourceVariantFields(track);
+  return {
+    ...(variant.variantKey && { variantKey: variant.variantKey }),
+    ...(variant.variantLabel && { variantLabel: variant.variantLabel }),
+  };
+};
+
 const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
   const releaseMbid = firstText(track.releaseMbid);
   const trackNumber = positiveInteger(track.trackNumber);
@@ -92,6 +104,7 @@ const normalizeOptionalTrackExtras = (track: PlaylistTrackInput) => {
     ...(addedByUserId && { addedByUserId }),
     ...(sourceVideoId && { sourceVideoId }),
     ...(sourceMetadata && { sourceMetadata }),
+    ...trackVariantExtras(track),
     ...normalizeAddedDates(track),
   };
 };
@@ -107,6 +120,10 @@ export type PlaylistTrackSourceMetadata = {
   albumName?: string | null;
   durationMs?: number | null;
   thumbnailUrl?: string | null;
+  provider?: string | null;
+  providerId?: string | null;
+  url?: string | null;
+  variantLabel?: string | null;
 };
 
 const isMetadataRecord = (value: unknown): value is Record<string, unknown> =>
@@ -127,24 +144,104 @@ export const normalizeSourceMetadata = (value: unknown): PlaylistTrackSourceMeta
     const entry = record[key];
     return typeof entry === "string" && entry.trim() ? entry.trim().slice(0, 300) : null;
   };
-  const title = text("title");
-  const channel = text("channel");
-  const albumName = text("albumName");
-  const thumbnailUrl = text("thumbnailUrl");
-  const duration = Number(record.durationMs);
-  return {
-    ...(title && { title }),
-    ...(channel && { channel }),
-    ...(albumName && { albumName }),
-    ...(Number.isFinite(duration) && duration > 0 && { durationMs: Math.round(duration) }),
-    ...(thumbnailUrl && { thumbnailUrl }),
+  const fields = {
+    title: text("title"),
+    channel: text("channel"),
+    albumName: text("albumName"),
+    thumbnailUrl: text("thumbnailUrl"),
+    provider: text("provider"),
+    providerId: text("providerId"),
+    url: text("url"),
+    variantLabel: text("variantLabel"),
   };
+  const result: PlaylistTrackSourceMetadata = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (value) (result as Record<string, unknown>)[key] = value;
+  }
+  const duration = Number(record.durationMs);
+  if (Number.isFinite(duration) && duration > 0) result.durationMs = Math.round(duration);
+  return result;
 };
 
 export const normalizedSourceVideoId = (value: unknown) => {
   const text = firstText(value);
   return YOUTUBE_VIDEO_ID.test(text) ? text : null;
 };
+
+const invalidVariantKeyChar = (char: string) => {
+  const code = char.charCodeAt(0);
+  return code <= 0x20 || code === 0x7f || /\s/.test(char);
+};
+
+export const normalizedVariantKey = (value: unknown) => {
+  const key = firstText(value).slice(0, 200);
+  return key && ![...key].some(invalidVariantKeyChar) ? key : null;
+};
+
+const variantLabelFromMetadata = (metadataTitle: unknown, trackName: string) => {
+  const title = firstText(metadataTitle);
+  if (!title || title.toLowerCase() === trackName) return "";
+  const bracketed = /[[(]([^)\]]+)[)\]]/.exec(title)?.[1];
+  return (bracketed || title).trim().slice(0, 120);
+};
+
+const metadataVariantKey = (metadata: PlaylistTrackSourceMetadata | null) => {
+  if (!metadata) return null;
+  if (metadata.provider && metadata.providerId) {
+    const provider =
+      metadata.provider
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 30) || "source";
+    return `${provider}:${metadata.providerId.slice(0, 140)}`;
+  }
+  if (metadata.url) {
+    const hash = createHash("sha1").update(metadata.url).digest("hex").slice(0, 16);
+    return `url:${hash}`;
+  }
+  return null;
+};
+
+const sourceVariantKey = (
+  track: PlaylistTrackInput | null | undefined,
+  metadata: PlaylistTrackSourceMetadata | null,
+) => {
+  const explicit = normalizedVariantKey(track?.variantKey);
+  if (explicit) return explicit;
+  if (!trackVariantsEnabled()) return null;
+  const sourceVideoId = normalizedSourceVideoId(track?.sourceVideoId);
+  return sourceVideoId ? `youtube:${sourceVideoId}` : metadataVariantKey(metadata);
+};
+
+const sourceVariantLabel = (
+  track: PlaylistTrackInput | null | undefined,
+  metadata: PlaylistTrackSourceMetadata | null,
+) => {
+  const explicit = firstText(track?.variantLabel, metadata?.variantLabel);
+  if (explicit) return explicit.slice(0, 120);
+  const trackName = firstText(
+    track?.trackName,
+    track?.title,
+    track?.name,
+    track?.track,
+  ).toLowerCase();
+  return variantLabelFromMetadata(metadata?.title, trackName);
+};
+
+export function sourceVariantFields(track: PlaylistTrackInput | null | undefined): {
+  variantKey?: string;
+  variantLabel?: string;
+} {
+  const metadata = normalizeSourceMetadata(track?.sourceMetadata);
+  const variantKey = sourceVariantKey(track, metadata);
+  if (!variantKey) return {};
+  const label = sourceVariantLabel(track, metadata);
+  return {
+    variantKey,
+    ...(label && { variantLabel: label }),
+  };
+}
 
 export const normalizePlaylistTrack = (track: PlaylistTrackInput | null | undefined) => {
   if (!track || typeof track !== "object" || Array.isArray(track)) return null;
@@ -174,6 +271,8 @@ const normalizedField = (value: unknown, lowercase = false) => {
 
 export const buildPlaylistTrackIdentity = (track: PlaylistTrackInput | null | undefined) => {
   if (!track) return "\u0001\u0001\u0001\u0001\u0001\u0001";
+  const variantKey = sourceVariantFields(track).variantKey;
+  if (variantKey) return `source:${variantKey}`;
   const sourceVideoId = normalizedSourceVideoId(track.sourceVideoId);
   if (sourceVideoId) return `source:youtube:${sourceVideoId}`;
   return [
@@ -222,6 +321,11 @@ export const tracksShareMembership = (
   right: PlaylistTrackInput | null | undefined,
 ) => {
   if (recordingsConflict(left, right)) return false;
+  const leftVariantKey = sourceVariantFields(left).variantKey;
+  const rightVariantKey = sourceVariantFields(right).variantKey;
+  if (leftVariantKey || rightVariantKey) {
+    return Boolean(leftVariantKey && leftVariantKey === rightVariantKey);
+  }
   const leftVideoId = normalizedSourceVideoId(left?.sourceVideoId);
   const rightVideoId = normalizedSourceVideoId(right?.sourceVideoId);
   if (leftVideoId || rightVideoId) return Boolean(leftVideoId && leftVideoId === rightVideoId);

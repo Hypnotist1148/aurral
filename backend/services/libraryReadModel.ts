@@ -53,6 +53,9 @@ type LibraryTrackRecord = {
   artistMbids?: string[];
   libraryArtistId?: number | null;
   metadata: LibraryMetadata | null;
+  variantKey?: string | null;
+  variantLabel?: string | null;
+  recordingKey?: string | null;
   monitored: boolean;
   albums: { albumId: number; discNumber: number; trackNumber: number; monitored?: boolean }[];
   files: LibraryTrackFile[];
@@ -210,6 +213,27 @@ const trackFileFields = (file: LibraryTrackFile | null) => {
   };
 };
 
+const trackVariantFields = (track: LibraryTrackRecord) => ({
+  variantKey: track.variantKey ?? null,
+  variantLabel: track.variantLabel ?? null,
+  recordingKey: track.recordingKey ?? null,
+});
+
+const trackArtistFields = (track: LibraryTrackRecord) => ({
+  artistMbid: track.artistMbid ?? null,
+  ...(track.artistMbids?.length && { artistMbids: track.artistMbids }),
+  libraryArtistId: track.libraryArtistId ?? null,
+});
+
+const resolveTrackRelationFields = (
+  track: LibraryTrackRecord,
+  relation: LibraryTrackRecord["albums"][number] | undefined,
+) => ({
+  trackNumber: relation?.trackNumber || 0,
+  discNumber: relation?.discNumber || 0,
+  monitored: relation ? relation.monitored !== false : track.monitored !== false,
+});
+
 const buildTrack = (track: LibraryTrackRecord, album: ReadAlbum) => {
   const file: LibraryTrackFile | null = selectCanonicalFile(track.files, album.id, album.managed);
   const relation = track.albums.find((entry) => entry.albumId === album.id);
@@ -221,15 +245,12 @@ const buildTrack = (track: LibraryTrackRecord, album: ReadAlbum) => {
     trackName: track.title,
     title: track.title,
     artistName: track.artistName || null,
-    artistMbid: track.artistMbid ?? null,
-    ...(track.artistMbids?.length && { artistMbids: track.artistMbids }),
-    libraryArtistId: track.libraryArtistId ?? null,
-    trackNumber: relation?.trackNumber || 0,
-    discNumber: relation?.discNumber || 0,
+    ...trackVariantFields(track),
+    ...trackArtistFields(track),
     addedAt: null,
     managed: Boolean(album.managed),
     monitorMode: album.monitorMode ?? null,
-    monitored: relation ? relation.monitored !== false : track.monitored !== false,
+    ...resolveTrackRelationFields(track, relation),
     sources: track.sources,
     ...trackFileFields(file),
   };

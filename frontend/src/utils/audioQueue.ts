@@ -110,6 +110,8 @@ export type QueueTrackInput = {
   libraryAlbumId?: string | number | null;
   libraryArtistId?: string | number | null;
   favoriteId?: string | null;
+  variantKey?: string | null;
+  variantLabel?: string | null;
 };
 
 function extensionFromPath(value: unknown) {
@@ -217,6 +219,8 @@ export function normalizeQueueTrack(track: QueueTrackInput, overrides: QueueTrac
     isPreview: track.isPreview === true || overrides.isPreview === true,
     download: track.download,
     trackMbid: firstDefined(track.trackMbid, overrides.trackMbid),
+    variantKey: trimmedOrNull(track.variantKey, overrides.variantKey),
+    variantLabel: trimmedOrNull(track.variantLabel, overrides.variantLabel),
     ...buildQueueTrackLibraryRefs(track),
     ...overrides,
   };
@@ -237,7 +241,9 @@ export function playbackSubtitle(
   track: QueueTrack | null,
   ...parts: (string | null | undefined)[]
 ) {
-  return [track?.isPreview ? "Preview" : "", ...parts].filter(Boolean).join(" · ");
+  return [track?.isPreview ? "Preview" : "", track?.variantLabel, ...parts]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export const normalizeStreamQueueTrack = ({
@@ -269,7 +275,10 @@ export function playlistPlaybackSource(
   };
 }
 
-function sameRecording(track: QueueTrackInput, current: QueueTrack) {
+const queueLibraryId = (track: QueueTrackInput) =>
+  track.libraryTrackId == null ? null : String(track.libraryTrackId);
+
+const sameRecordingMetadata = (track: QueueTrackInput, current: QueueTrack) => {
   if (track.trackMbid && current.trackMbid) return track.trackMbid === current.trackMbid;
   return (
     current.artist !== "" &&
@@ -277,6 +286,19 @@ function sameRecording(track: QueueTrackInput, current: QueueTrack) {
     (track.title ?? track.trackName) === current.title &&
     (track.album ?? track.albumName ?? "") === current.album
   );
+};
+
+function sameRecording(track: QueueTrackInput, current: QueueTrack) {
+  const trackLibraryId = queueLibraryId(track);
+  const currentLibraryId = queueLibraryId(current);
+  if (trackLibraryId && currentLibraryId && trackLibraryId !== currentLibraryId) return false;
+  const trackVariant = trimmedOrNull(track.variantKey);
+  const currentVariant = trimmedOrNull(current.variantKey);
+  if (trackVariant || currentVariant) {
+    return Boolean(trackVariant && trackVariant === currentVariant);
+  }
+  if (trackLibraryId && currentLibraryId) return true;
+  return sameRecordingMetadata(track, current);
 }
 
 type DownloadPlayer = {
@@ -346,6 +368,8 @@ export function normalizePlaylistQueueTrack(
     libraryAlbumId: track.libraryAlbumId,
     libraryArtistId: track.libraryArtistId,
     favoriteId: track.favoriteId,
+    variantKey: track.variantKey,
+    variantLabel: track.variantLabel,
     recordHistory,
     isPreview,
   });

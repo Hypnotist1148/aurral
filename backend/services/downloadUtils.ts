@@ -50,12 +50,16 @@ export type DownloadTrackFields = {
   artistAliases?: string[] | null;
   manualReplacementSearch?: boolean;
   sourceVideoId?: string | null;
+  variantKey?: string | null;
+  variantLabel?: string | null;
 };
 
 const aurralIdentitySchema = v.object({
   artistMbid: v.optional(v.string()),
   albumMbid: v.optional(v.string()),
   trackMbid: v.optional(v.string()),
+  variantKey: v.optional(v.string()),
+  variantLabel: v.optional(v.string()),
 });
 
 export type AurralIdentity = v.InferOutput<typeof aurralIdentitySchema>;
@@ -144,18 +148,30 @@ export function sanitizePathPart(
 // "07 - Title.flac" when the album position is known, or "2-07 - Title.flac"
 // past the first disc, so a folder lists in album order and two tracks with
 // one title keep distinct names.
+function variantFileNameSuffix(job: DownloadTrackFields) {
+  const key = String(job.variantKey || "").trim();
+  if (!key) return "";
+  const hash = createHash("sha1").update(key).digest("hex").slice(0, 6);
+  const label = sanitizePathPart(job.variantLabel || "Version", "Version", 36);
+  return ` [${label}-${hash}]`;
+}
+
 export function buildTrackFileName(job: DownloadTrackFields, ext: string) {
   const track = normalizePositiveInteger(job.trackNumber);
   const disc = normalizePositiveInteger(job.discNumber);
   const position = track
     ? `${disc !== null && disc > 1 ? `${disc}-` : ""}${String(track).padStart(2, "0")} - `
     : "";
+  const suffix = variantFileNameSuffix(job);
   const titleBudget = Math.max(
     1,
-    MAX_TRACK_FILENAME_BYTES - Buffer.byteLength(position, "utf8") - Buffer.byteLength(ext, "utf8"),
+    MAX_TRACK_FILENAME_BYTES -
+      Buffer.byteLength(position, "utf8") -
+      Buffer.byteLength(suffix, "utf8") -
+      Buffer.byteLength(ext, "utf8"),
   );
   const title = sanitizePathPart(job.trackName, "Unknown Track", titleBudget);
-  return `${position}${title}${ext}`;
+  return `${position}${title}${suffix}${ext}`;
 }
 
 export function normalizePositiveInteger(value: unknown) {
@@ -208,6 +224,10 @@ export function withJobRelease(fields: DownloadTrackFields): DownloadTrackFields
 function buildAurralIdentity(metadata: DownloadTrackFields = {}) {
   const identity: AurralIdentity = {};
   for (const key of ["artistMbid", "albumMbid", "trackMbid"] as const) {
+    const value = String(metadata[key] || "").trim();
+    if (value) identity[key] = value;
+  }
+  for (const key of ["variantKey", "variantLabel"] as const) {
     const value = String(metadata[key] || "").trim();
     if (value) identity[key] = value;
   }
@@ -288,12 +308,22 @@ export function buildResolvedJobTrack(
         : normalizeStringList(track.artistAliases),
     manualReplacementSearch: job.manualReplacementSearch === true,
     ...sourceVideoFields(job, track),
+    ...variantFields(job, track),
   };
 }
 
 const sourceVideoFields = (job: DownloadTrackFields, track: DownloadTrackFields) => {
   const sourceVideoId = pickTextField(job.sourceVideoId, track.sourceVideoId);
   return sourceVideoId ? { sourceVideoId } : {};
+};
+
+const variantFields = (job: DownloadTrackFields, track: DownloadTrackFields) => {
+  const variantKey = pickTextField(job.variantKey, track.variantKey);
+  const variantLabel = pickTextField(job.variantLabel, track.variantLabel);
+  return {
+    ...(variantKey && { variantKey }),
+    ...(variantLabel && { variantLabel }),
+  };
 };
 
 // A Usenet job's remote name is the whole release, so the held file is the

@@ -25,6 +25,7 @@ import { flowPlaylistConfig, invalidateFlowPlaylistConfigCache } from "./flowPla
 import { pickPinnedLibraryPath, pinnedLibraryPaths } from "./libraryTrackPin.ts";
 import {
   buildCoreTrackIdentity,
+  sourceVariantFields,
   tracksShareMembership,
   type PlaylistTrack,
   type PlaylistTrackInput,
@@ -98,7 +99,11 @@ export const jobAlbumConflicts = (
 type PlaylistJobMatchFields = Pick<
   JobSummary,
   "artistName" | "trackName" | "albumName" | "albumMbid" | "trackMbid"
-> & { durationMs?: number | null; sourceVideoId?: string | null };
+> & {
+  durationMs?: number | null;
+  sourceVideoId?: string | null;
+  variantKey?: string | null;
+};
 
 const playlistTrackMbid = (track: PlaylistTrackInput) =>
   String(track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "").trim();
@@ -298,6 +303,20 @@ function resolveReferencedLibraryJob(track: PlaylistTrack) {
     : null;
 }
 
+function applyVariantFieldsToExistingJob(existing: JobSummary, track: PlaylistTrack) {
+  if (track.sourceVideoId && !existing.sourceVideoId) {
+    downloadTracker.setSourceVideoId(existing.id, track.sourceVideoId);
+  }
+  const variant = sourceVariantFields(track);
+  if (variant.variantKey && existing.variantKey !== variant.variantKey) {
+    downloadTracker.setVariantFields(
+      existing.id,
+      variant.variantKey,
+      variant.variantLabel ?? existing.variantLabel,
+    );
+  }
+}
+
 function linkTrackToJobInTransaction({
   track,
   index,
@@ -319,13 +338,15 @@ function linkTrackToJobInTransaction({
   const existing = referenced ?? bestLibraryJob(index, track);
   if (existing) {
     keepFor(existing, startedByPlaylist);
-    if (track.sourceVideoId && !existing.sourceVideoId) {
-      downloadTracker.setSourceVideoId(existing.id, track.sourceVideoId);
-    }
+    applyVariantFieldsToExistingJob(existing, track);
     if (download && existing !== referenced && canRequeue(existing)) queued.add(existing.id);
     return { reused: true, linkedTrack: { ...track, canonicalJobId: existing.id } };
   }
-  const jobId = downloadTracker.addJob(track, LIBRARY, { saved: true, startedByPlaylist, cause });
+  const jobId = downloadTracker.addJob({ ...track, ...sourceVariantFields(track) }, LIBRARY, {
+    saved: true,
+    startedByPlaylist,
+    cause,
+  });
   if (!jobId) return { reused: false, linkedTrack: track };
   createdJobIds.push(jobId);
   if (download) queued.add(jobId);

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
@@ -116,6 +116,7 @@ import { sendViaNode } from "../../shared/sendViaNode.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { enqueueSystemTask } from "../../../services/jobs/systemTasks.ts";
 import { validate } from "../../../middleware/validate.ts";
+import { trackVariantsEnabled } from "../../../config/constants.ts";
 import { isErrorStatus } from "../../shared/errorStatus.ts";
 import type { Context } from "hono";
 import type { AppEnv, RequestUser } from "../../../middleware/requestUser.ts";
@@ -378,6 +379,8 @@ function toPlaylistPublicJob(
     qualityBitDepth: job.qualityBitDepth,
     upgradeForJobId: job.upgradeForJobId,
     manualReplacementSearch: job.manualReplacementSearch,
+    variantKey: job.variantKey,
+    variantLabel: job.variantLabel,
     status: job.status,
     ...quality,
     streamFormat: streamFormat || null,
@@ -623,6 +626,89 @@ function listJobsByStatus(status: string | undefined) {
   return v.is(jobStatusSchema, status) ? downloadTracker.getByStatus(status) : [];
 }
 
+function manualVariantKey(selection: ReturnType<typeof getManualMissingSelection>) {
+  const source =
+    String(selection.source)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .slice(0, 40) || "source";
+  const hash = createHash("sha1")
+    .update(JSON.stringify(selection.candidate.raw))
+    .digest("hex")
+    .slice(0, 16);
+  return `manual:${source}:${hash}`;
+}
+
+async function enqueueManualVariantSelection(
+  sourceJobId: string,
+  selection: ReturnType<typeof getManualMissingSelection>,
+  variant: { variantKey: string; variantLabel: string },
+) {
+  return isDownloadOwnerProcess()
+    ? downloadTracker.enqueueManualVariantSelection(sourceJobId, selection, variant)
+    : requestDownloadOwner("enqueueManualVariantSelection", [sourceJobId, selection, variant], {
+        timeoutMs: 30_000,
+      });
+}
+
+async function queueManualVariantResult(
+  job: DownloadJob,
+  selection: ReturnType<typeof getManualMissingSelection>,
+  variantLabel: string | undefined,
+  sessionId: string,
+) {
+  if (!trackVariantsEnabled()) {
+    return { ok: false as const, status: 409 as const, error: "Track versions are disabled" };
+  }
+  if (job.playlistType !== "library" || job.status !== "done") {
+    return {
+      ok: false as const,
+      status: 409 as const,
+      error: "Only a Library track can get another version",
+    };
+  }
+  const variantKey = manualVariantKey(selection);
+  const exists = db
+    .prepare<[string], { 1: number }>("SELECT 1 FROM library_tracks WHERE variant_key = ?")
+    .get(variantKey);
+  const existingJob = downloadTracker
+    .getAll()
+    .some(
+      (entry) =>
+        entry.variantKey === variantKey &&
+        entry.status !== "failed" &&
+        entry.status !== "cancelled",
+    );
+  if (exists || existingJob) {
+    return {
+      ok: false as const,
+      status: 409 as const,
+      error: "That version is already in the Library",
+    };
+  }
+  const label = variantLabel || "Another version";
+  const variantJobId = await enqueueManualVariantSelection(job.id, selection, {
+    variantKey,
+    variantLabel: label,
+  });
+  if (!variantJobId) {
+    return {
+      ok: false as const,
+      status: 409 as const,
+      error: "Could not queue the selected version",
+    };
+  }
+  consumeManualMissingSelection(sessionId);
+  invalidateRequestsCache();
+  return {
+    ok: true as const,
+    jobId: variantJobId,
+    sourceJobId: job.id,
+    variantKey,
+    variantLabel: label,
+  };
+}
+
 async function enqueueManualSelection(
   jobId: string,
   selection: ReturnType<typeof getManualMissingSelection>,
@@ -866,10 +952,18 @@ export default new Hono<AppEnv>()
   .post(
     "/jobs/:jobId/manual-search/select",
     requireDownload,
-    validate("json", v.object({ sessionId: v.string(), resultId: v.string() })),
+    validate(
+      "json",
+      v.object({
+        sessionId: v.string(),
+        resultId: v.string(),
+        saveAsVariant: v.optional(v.boolean()),
+        variantLabel: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(120))),
+      }),
+    ),
     async (c) => {
       const jobId = c.req.param("jobId");
-      const { sessionId, resultId } = c.req.valid("json");
+      const { sessionId, resultId, saveAsVariant, variantLabel } = c.req.valid("json");
       try {
         const selection = getManualMissingSelection({
           sessionId,
@@ -883,6 +977,20 @@ export default new Hono<AppEnv>()
         });
         if (!job) {
           return c.json({ error: "Track is no longer available for manual search" }, 409);
+        }
+        if (saveAsVariant) {
+          const result = await queueManualVariantResult(job, selection, variantLabel, sessionId);
+          if (!result.ok) return c.json({ error: result.error }, result.status);
+          return c.json(
+            {
+              success: true,
+              jobId: result.jobId,
+              sourceJobId: result.sourceJobId,
+              variantKey: result.variantKey,
+              variantLabel: result.variantLabel,
+            },
+            200,
+          );
         }
         const queued = await enqueueManualSelection(job.id, selection);
         if (!queued) {

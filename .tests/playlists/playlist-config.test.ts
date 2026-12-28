@@ -78,6 +78,31 @@ test("removing and readding a library membership renews its incarnation", () => 
   assert.notEqual(requireFixture(readded.tracks[0]).membershipId, first);
 });
 
+test("static playlists persist non-YouTube variant fields", () => {
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Variant fields",
+    tracks: [
+      {
+        artistName: "Artist",
+        trackName: "Song",
+        variantKey: "bandcamp:123",
+        variantLabel: "Live",
+      },
+    ],
+  });
+  const track = requireFixture(flowPlaylistConfig.getStaticPlaylist(playlist.id, true)?.tracks[0]);
+  assert.equal(track.variantKey, "bandcamp:123");
+  assert.equal(track.variantLabel, "Live");
+  flowPlaylistConfig.updateStaticPlaylist(playlist.id, {
+    tracks: [{ ...track, variantKey: "bandcamp:456", variantLabel: "Acoustic" }],
+  });
+  const updated = requireFixture(
+    flowPlaylistConfig.getStaticPlaylist(playlist.id, true)?.tracks[0],
+  );
+  assert.equal(updated.variantKey, "bandcamp:456");
+  assert.equal(updated.variantLabel, "Acoustic");
+});
+
 test("playlist changes wait for another process's write instead of failing as locked", async () => {
   const playlist = flowPlaylistConfig.createStaticPlaylist({ name: "Busy Database", tracks: [] });
   const writing = new Int32Array(new SharedArrayBuffer(4));

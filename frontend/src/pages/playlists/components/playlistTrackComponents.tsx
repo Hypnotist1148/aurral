@@ -10,6 +10,7 @@ import {
   Download,
   Info,
   ImagePlus,
+  List,
   Search,
   RefreshCw,
   SlidersHorizontal,
@@ -113,6 +114,7 @@ interface PlaylistTrackKebabMenuProps<T extends PlaylistPanelTrack> {
   onDelete: ((track: T) => void) | undefined;
   onMoveToTop?: (() => void) | null;
   onMoveToBottom?: (() => void) | null;
+  onSwitchVersion?: ((track: T) => void) | undefined;
   artistLink?: { to?: string | null; state?: unknown; onOpen?: (() => void) | null } | null;
   albumLink?: { to?: string | null; state?: unknown; onOpen?: (() => void) | null } | null;
   playlistMenuProps?: PlaylistTrackMenuProps<T> | null;
@@ -147,6 +149,7 @@ function canOfferManualFileSearch<T extends PlaylistPanelTrack>(
 function buildPlaylistTrackManageItems<T extends PlaylistPanelTrack>(params: {
   track: T;
   onEditArtwork: ((track: T) => void) | undefined;
+  onSwitchVersion?: ((track: T) => void) | undefined;
   canReSearch: boolean;
   canManualReSearch: boolean;
   searchAction: "research" | "replacement" | "upgrade" | null;
@@ -164,6 +167,14 @@ function buildPlaylistTrackManageItems<T extends PlaylistPanelTrack>(params: {
           label: "Change artwork",
           icon: ImagePlus,
           onSelect: () => params.onEditArtwork?.(track),
+        }
+      : null,
+    params.onSwitchVersion && track.libraryTrackId
+      ? {
+          id: "switch-version",
+          label: "Switch version…",
+          icon: List,
+          onSelect: () => params.onSwitchVersion?.(track),
         }
       : null,
     params.canReSearch
@@ -428,6 +439,8 @@ interface PlaylistTracksPanelProps<T extends PlaylistPanelTrack> {
   getAlbumLink?: (track: T) => PlaylistTrackLink | null;
   onReSearchTrack?: (track: T, forceReplacementSearch?: boolean) => unknown;
   onManualReSearchTrack?: (track: T) => void;
+  onSwitchVersion?: (track: T) => void;
+  showVariantLabels?: boolean;
   playbackSource?: PlaylistPlaybackSource | null;
   showPlaybackControls?: boolean;
   showTrackStatus?: boolean;
@@ -462,6 +475,7 @@ const PANEL_DEFAULTS = {
   showPlaybackControls: true,
   showTrackStatus: false,
   showReasons: false,
+  showVariantLabels: true,
   bulkActionLoading: false,
 };
 
@@ -641,6 +655,7 @@ function buildTrackRowMenu<T extends PlaylistPanelTrack>(params: {
           ? undefined
           : props.onEditTrackArtwork
       }
+      onSwitchVersion={props.onSwitchVersion}
       download={params.download}
       canReSearch={params.canReSearch}
       canManualReSearch={params.canManualReSearch}
@@ -688,6 +703,53 @@ function resolveFlowStatusElement(
   return <FlowTrackStatus track={track} searching={isReSearching} />;
 }
 
+function resolvePlaylistTrackBadge<T extends PlaylistPanelTrack>(
+  track: T,
+  onSwitchVersion?: (track: T) => void,
+  showVariantLabels = true,
+) {
+  if (!showVariantLabels || !track.variantLabel) return undefined;
+  if (!onSwitchVersion || !track.libraryTrackId) {
+    return <span className="native-library-track__variant">{track.variantLabel}</span>;
+  }
+  return (
+    <button
+      type="button"
+      className="native-library-track__variant native-library-track__variant--button"
+      aria-label={`Switch version of ${track.trackName || "track"}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onSwitchVersion(track);
+      }}
+    >
+      {track.variantLabel}
+    </button>
+  );
+}
+
+function resolvePlaylistTrackActions<T extends PlaylistPanelTrack>(
+  track: T,
+  props: typeof PANEL_DEFAULTS & PlaylistTracksPanelProps<T>,
+  activeReplacementTrackIds: Set<string>,
+) {
+  const searchAction: "research" | "replacement" | "upgrade" | null = getTrackSearchAction(
+    track,
+    props.playbackSource?.type === "flow" ? "flow" : "playlist",
+  );
+  const hasReSearchHandler = typeof props.onReSearchTrack === "function";
+  return {
+    canPlay: props.showPlaybackControls && canPlayTrack(track),
+    searchAction,
+    canReSearch: hasReSearchHandler && Boolean(track.id) && searchAction !== null,
+    canManualReSearch:
+      hasReSearchHandler &&
+      track.status === "done" &&
+      track.qualityOwned === true &&
+      !activeReplacementTrackIds.has(String(track.id)),
+    isReSearching: props.reSearchingTrackIds[track.id] === true,
+  };
+}
+
 function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
   getDownload: ReturnType<typeof useTrackDownload>;
   track: T;
@@ -702,20 +764,8 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
   getQueueItems: ReturnType<typeof useQueueTrackActions>;
 }) {
   const { track, props } = params;
-  const canPlay = props.showPlaybackControls && canPlayTrack(track);
-  const searchAction = getTrackSearchAction(
-    track,
-    props.playbackSource?.type === "flow" ? "flow" : "playlist",
-  );
-  const hasReSearchHandler = typeof props.onReSearchTrack === "function";
-  const canReSearch = [hasReSearchHandler, Boolean(track.id), searchAction !== null].every(Boolean);
-  const canManualReSearch = [
-    hasReSearchHandler,
-    track.status === "done",
-    track.qualityOwned === true,
-    !params.activeReplacementTrackIds.has(String(track.id)),
-  ].every(Boolean);
-  const isReSearching = props.reSearchingTrackIds[track.id] === true;
+  const { canPlay, searchAction, canReSearch, canManualReSearch, isReSearching } =
+    resolvePlaylistTrackActions(track, props, params.activeReplacementTrackIds);
   const reason = params.reasonsVary ? track.reason : null;
   const flowStatus = resolveFlowStatusElement(props.showTrackStatus, isReSearching, track);
   const trackNumber = params.trackNumbers.get(track.id);
@@ -727,6 +777,7 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
     key: track.id,
     number: trackNumber,
     title: track.trackName,
+    badge: resolvePlaylistTrackBadge(track, props.onSwitchVersion, props.showVariantLabels),
     year: track.releaseYear,
     subtitle: resolveRowSubtitle(track.artistName, flowStatus, reason),
     reason,

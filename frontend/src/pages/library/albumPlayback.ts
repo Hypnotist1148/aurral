@@ -66,6 +66,8 @@ export function buildPlayableLibraryTrack(
     src: resolveLibraryStreamUrl(file, album, track.id),
     streamFormat: file?.format || null,
     quality: file?.quality || null,
+    variantKey: track.variantKey ?? null,
+    variantLabel: track.variantLabel ?? null,
     ...buildPlayableTrackIdentity(track, album, artist, file),
     durationMs: Number(track.durationMs || file?.durationMs || 0) || null,
     recordHistory: true,

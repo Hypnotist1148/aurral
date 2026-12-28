@@ -217,6 +217,86 @@ test("a single track in a playlist reserves a release attempt before track-only 
   assert.equal(queued.length, 1);
 });
 
+test("replacing one variant leaves another variant on the shared path alone", () => {
+  const queued: import("../../backend/services/downloadPipeline.ts").PipelinePayload[] = [];
+  const tracker = new DownloadTracker({ enqueuePipeline: (payload) => queued.push(payload) });
+  const base = { artistName: "Artist", trackName: "Song", albumName: "Album" };
+  const first = createTrackedJob(
+    tracker,
+    { ...base, variantKey: "youtube:aaaaaaaaaaa", variantLabel: "Video A" },
+    "library",
+  );
+  const second = createTrackedJob(
+    tracker,
+    { ...base, variantKey: "youtube:bbbbbbbbbbb", variantLabel: "Video B" },
+    "library",
+  );
+  const oldPath = "/library/Artist/Album/Song.m4a";
+  const newPath = "/library/Artist/Album/Song [Video A-123456].m4a";
+  tracker.setDone(first, oldPath, "Album");
+  tracker.setDone(second, oldPath, "Album");
+  const replacement = tracker.addReplacementSearchJob(requireFixture(tracker.getJob(first)));
+  assert.ok(replacement);
+  tracker.setDone(replacement, newPath, "Album");
+  tracker.replaceFinalPath(oldPath, newPath, null, replacement);
+  assert.equal(tracker.getJob(first)?.finalPath, newPath);
+  assert.equal(tracker.getJob(second)?.finalPath, oldPath);
+  tracker.removeJob(replacement);
+});
+
+test("a manual result can be saved as a separate Library variant job", () => {
+  const queued: PipelinePayload[] = [];
+  const tracker = new DownloadTracker({ enqueuePipeline: (payload) => queued.push(payload) });
+  const sourceId = createTrackedJob(
+    tracker,
+    { artistName: "Artist", trackName: "Song", albumName: "Album" },
+    "library",
+  );
+  tracker.setDone(sourceId, "/library/Artist/Album/01 - Song.flac");
+  const selection = {
+    source: "deemix",
+    candidate: { raw: { id: "123", title: "Live version" } },
+  } as Parameters<InstanceType<typeof DownloadTracker>["enqueueManualVariantSelection"]>[1];
+  const variantId = tracker.enqueueManualVariantSelection(sourceId, selection, {
+    variantKey: "manual:deemix:abc123",
+    variantLabel: "Live",
+  });
+  assert.ok(variantId);
+  assert.notEqual(variantId, sourceId);
+  const source = trackedJob(tracker, sourceId);
+  assert.equal(source.status, "done");
+  assert.equal(source.finalPath, "/library/Artist/Album/01 - Song.flac");
+  const variant = trackedJob(tracker, variantId);
+  assert.equal(variant.status, "pending");
+  assert.equal(variant.variantKey, "manual:deemix:abc123");
+  assert.equal(variant.variantLabel, "Live");
+  assert.equal(variant.playlistType, "library");
+  assert.equal(variant.playlistId, "library");
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0]?.jobId, variantId);
+  assert.equal(queued[0]?.phase, "download");
+  assert.equal(queued[0]?.manualSelection, true);
+  assert.deepEqual(queued[0]?.allowedSources, ["deemix"]);
+  assert.equal(queued[0]?.track?.variantKey, "manual:deemix:abc123");
+  assert.equal(queued[0]?.track?.variantLabel, "Live");
+});
+
+test("disabling track variants keeps YouTube source IDs without creating variant keys", () => {
+  const tracker = new DownloadTracker({ enqueuePipeline: () => undefined });
+  const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Song" }, "static");
+  const previous = process.env.AURRAL_TRACK_VARIANTS;
+  try {
+    process.env.AURRAL_TRACK_VARIANTS = "0";
+    tracker.setSourceVideoId(id, "swJOIjjW69U");
+    const job = trackedJob(tracker, id);
+    assert.equal(job.sourceVideoId, "swJOIjjW69U");
+    assert.equal(job.variantKey, null);
+  } finally {
+    if (previous === undefined) delete process.env.AURRAL_TRACK_VARIANTS;
+    else process.env.AURRAL_TRACK_VARIANTS = previous;
+  }
+});
+
 test("an exact playlist video source reaches the pipeline with only yt-dlp allowed", () => {
   const queued: import("../../backend/services/downloadPipeline.ts").PipelinePayload[] = [];
   const tracker = new DownloadTracker({ enqueuePipeline: (payload) => queued.push(payload) });

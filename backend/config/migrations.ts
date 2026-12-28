@@ -2329,6 +2329,41 @@ const storePlaylistSourceVideoIds: Migration = (db) => {
   }
 };
 
+const addTrackVariants: Migration = (db) => {
+  const hasColumn = db.prepare<[string, string]>(
+    "SELECT 1 FROM pragma_table_info(?) WHERE name = ?",
+  );
+  const columns = [
+    ["library_tracks", "variant_key", "TEXT"],
+    ["library_tracks", "variant_label", "TEXT"],
+    ["library_tracks", "recording_key", "TEXT"],
+    ["download_jobs", "variant_key", "TEXT"],
+    ["download_jobs", "variant_label", "TEXT"],
+    ["playlist_tracks", "variant_key", "TEXT"],
+    ["playlist_tracks", "variant_label", "TEXT"],
+  ] as const;
+  for (const [table, column, type] of columns) {
+    if (!hasColumn.get(table, column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_library_tracks_variant_key
+      ON library_tracks(variant_key) WHERE variant_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_variant_key
+      ON download_jobs(variant_key) WHERE variant_key IS NOT NULL;
+    UPDATE download_jobs
+      SET variant_key = 'youtube:' || source_video_id
+      WHERE source_video_id IS NOT NULL AND variant_key IS NULL;
+    UPDATE playlist_tracks
+      SET variant_key = 'youtube:' || source_video_id
+      WHERE source_video_id IS NOT NULL AND variant_key IS NULL;
+    UPDATE library_tracks
+      SET recording_key = identity_key
+      WHERE recording_key IS NULL AND variant_key IS NULL AND identity_key IS NOT NULL;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -2426,6 +2461,7 @@ export const migrations: Migration[] = [
   indexLibraryDownloadTargets,
   storeLibraryReadRollups,
   storePlaylistSourceVideoIds,
+  addTrackVariants,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

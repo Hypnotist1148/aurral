@@ -110,6 +110,7 @@ function TrackHero({
           <PlayerSubtitle
             className="player-now__track-artist"
             isPreview={track.isPreview}
+            variantLabel={track.variantLabel}
             artistLabel={artistLabel}
             artistPath={artistPath}
             onArtistContextMenu={onArtistContextMenu}

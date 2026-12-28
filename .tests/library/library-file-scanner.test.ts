@@ -71,6 +71,40 @@ test("an untagged download files under its job's release group and release, neve
   assert.deepEqual(keyedByRelease(RELEASE), [RELEASE_GROUP, RELEASE]);
 });
 
+test("an embedded variant key keeps a separate track while recording the same song key", () => {
+  const common = {
+    title: "Song",
+    artist: "Artist",
+    album: "Album",
+    trackNumber: 1,
+    discNumber: 1,
+    artists: ["Artist"],
+  };
+  const record = buildMetadataRecord(
+    {
+      common,
+      native: {
+        "TXXX:AURRAL_IDS": [
+          {
+            id: "TXXX:AURRAL_IDS",
+            value: JSON.stringify({
+              variantKey: "youtube:aaaaaaaaaaa",
+              variantLabel: "Official Video",
+            }),
+          },
+        ],
+      },
+    },
+    "/music/Artist/Album/01 - Song [Official Video-123456].flac",
+    "/music",
+  );
+  assert.equal(record.variantKey, "youtube:aaaaaaaaaaa");
+  assert.equal(record.variantLabel, "Official Video");
+  assert.equal(record.trackKey, "variant:youtube:aaaaaaaaaaa");
+  assert.ok(record.recordingKey);
+  assert.match(record.recordingKey, /^name:track:/);
+});
+
 test("a Various Artists album files under Various Artists when only its tracks carry artist IDs", () => {
   const identity = (tags: Record<string, string>, job: { artistMbid?: string } = {}) => {
     const { artistKey, artistMbid, artistMbids } = buildMetadataRecord(

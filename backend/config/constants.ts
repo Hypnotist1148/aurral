@@ -2,6 +2,15 @@ import { resolveAppVersion } from "../../lib/app-version.ts";
 
 const TRUE_ENV_VALUES = new Set(["1", "true", "yes", "on", "verbose", "debug"]);
 
+const FALSE_ENV_VALUES = new Set(["0", "false", "no", "off"]);
+
+export const trackVariantsEnabled = (env = process.env) =>
+  !FALSE_ENV_VALUES.has(
+    String(env.AURRAL_TRACK_VARIANTS ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+
 export const isVerboseConsoleEnabled = (env = process.env) =>
   TRUE_ENV_VALUES.has(
     String(env.AURRAL_VERBOSE_LOGS || "")

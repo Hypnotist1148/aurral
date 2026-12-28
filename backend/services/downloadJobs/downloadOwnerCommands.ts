@@ -52,6 +52,8 @@ export const downloadOwnerCommands = {
   enqueueManualReviewSelection: downloadTracker.enqueueManualReviewSelection.bind(downloadTracker),
   enqueueManualReplacementSelection:
     downloadTracker.enqueueManualReplacementSelection.bind(downloadTracker),
+  enqueueManualVariantSelection:
+    downloadTracker.enqueueManualVariantSelection.bind(downloadTracker),
   followChangedLibraryFiles,
   resolvePreview: resolvePreviewHere,
   resolvePreviewUrl: resolvePreviewUrlHere,

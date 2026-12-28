@@ -77,6 +77,36 @@ async function discardUpgrade(
 const replaceablePath = (original: DownloadJob | null | undefined) =>
   original?.finalPath && !linksLibraryFileIntoFlow(original) ? original.finalPath : null;
 
+function hasOtherVariantOnOldPath(
+  oldPath: string,
+  originalId: string,
+  variantKey: string | null | undefined,
+) {
+  if (!variantKey) return false;
+  return downloadTracker
+    .getDoneByFinalPath(oldPath)
+    .some((job) => job.id !== originalId && job.variantKey !== variantKey);
+}
+
+async function replaceUpgradedFile(
+  oldPath: string,
+  finalPath: string,
+  originalId: string,
+  variantKey: string | null | undefined,
+) {
+  if (
+    oldPath === finalPath ||
+    !isAurralOwnedPath(oldPath) ||
+    hasOtherVariantOnOldPath(oldPath, originalId, variantKey)
+  ) {
+    return { upgradedPath: finalPath, replaced: false };
+  }
+  await fs.rm(oldPath, { force: true }).catch(() => {});
+  const upgradedPath = await takeReplacedFileName(oldPath, finalPath);
+  await keepReplacedSidecars(oldPath, upgradedPath);
+  return { upgradedPath, replaced: true };
+}
+
 export async function finalizeQualityUpgradeSuccess(
   upgradeJob: QualityJob,
   finalPath: string,
@@ -90,14 +120,12 @@ export async function finalizeQualityUpgradeSuccess(
     playlistType: original.playlistType,
     qualityTier: original.qualityTier,
   };
-  let upgradedPath = finalPath;
-  let replaced = false;
-  if (oldPath !== finalPath && isAurralOwnedPath(oldPath)) {
-    await fs.rm(oldPath, { force: true }).catch(() => {});
-    upgradedPath = await takeReplacedFileName(oldPath, finalPath);
-    await keepReplacedSidecars(oldPath, upgradedPath);
-    replaced = true;
-  }
+  const { upgradedPath, replaced } = await replaceUpgradedFile(
+    oldPath,
+    finalPath,
+    original.id,
+    upgradeJob.variantKey,
+  );
   const changed = downloadTracker.replaceFinalPath(oldPath, upgradedPath, quality, upgradeJob.id);
   if (replaced) {
     await adoptLibraryFileIdentity(upgradedPath, { previousPath: oldPath }).catch((error) => {

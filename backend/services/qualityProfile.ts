@@ -33,6 +33,7 @@ export type QualityJob = DownloadJobState &
     | "downloadSource"
     | "downloadClient"
     | "manualReplacementSearch"
+    | "variantKey"
     | "qualityTier"
     | "qualityFormat"
     | "qualityBitrateKbps"

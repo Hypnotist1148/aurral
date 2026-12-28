@@ -32,6 +32,7 @@ import { trackCountLabel } from "../../utils/playlistTrackChanges.ts";
 const ManualMissingSearchModal = lazy(() => import("../activity/ManualMissingSearchModal.tsx"));
 const LibraryInfoModal = lazy(() => import("../LibraryInfoModal.tsx"));
 const ArtworkEditorModal = lazy(() => import("../../components/ArtworkEditorModal.tsx"));
+const PlaylistVariantsModal = lazy(() => import("./PlaylistVariantsModal.tsx"));
 import { useAddTrackToLibrary } from "../../hooks/useAddTrackToLibrary";
 import { useAuth } from "../../contexts/AuthContext.tsx";
 import { useAudioQueueActions } from "../../contexts/audioQueueContext.ts";
@@ -249,6 +250,31 @@ type ManualReplacement = { job: PlaylistTrackRow; playlistId: string | null };
 const isSyncedEntry = (isFlow: boolean, entry: Flow | StaticPlaylist) =>
   !isFlow && "importSource" in entry && entry.importSource?.syncEnabled === true;
 
+function usePlaylistVariantSwitch(
+  playlistId: string,
+  isFlow: boolean,
+  isSynced: boolean,
+  variantsEnabled: boolean,
+  refreshAll: () => Promise<void>,
+) {
+  const [track, setTrack] = useState<PlaylistTrackRow | null>(null);
+  const canSwitch = variantsEnabled && !isFlow && !isSynced;
+  return {
+    onSwitchVersion: canSwitch ? setTrack : undefined,
+    modal: track ? (
+      <Suspense fallback={null}>
+        <PlaylistVariantsModal
+          playlistId={playlistId}
+          jobId={String(track.id)}
+          trackName={track.trackName || "Track"}
+          onClose={() => setTrack(null)}
+          onSwitched={() => void refreshAll()}
+        />
+      </Suspense>
+    ) : null,
+  };
+}
+
 export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   const {
     entry,
@@ -264,7 +290,8 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   } = rawProps;
   const isFlow = kind === "flow";
   const bulkActions = usePlaylistBulkActions();
-  const { hasPermission } = useAuth();
+  const { hasPermission, hasFeature } = useAuth();
+  const variantsEnabled = hasFeature("trackVariants");
   const { updateQueueArtwork } = useAudioQueueActions();
   const navigate = useNavigate();
   const toast = useToast();
@@ -300,7 +327,6 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
     await fetchStatus();
     await refresh();
   };
-
   const openTrackArtworkEditor = (track: PlaylistTrackRow) => {
     setArtworkEditor({
       id: track.id,
@@ -412,6 +438,13 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   const handleDeleteTrack = (track: PlaylistTrackRow) => bulkActions.removeTracks(entry, [track]);
 
   const isSynced = isSyncedEntry(isFlow, entry);
+  const variantSwitch = usePlaylistVariantSwitch(
+    entry.id,
+    isFlow,
+    isSynced,
+    variantsEnabled,
+    refreshAll,
+  );
   const canReorder = !isFlow && !isSynced;
 
   const handleReorder = async (jobIds: string[]) => {
@@ -676,9 +709,12 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
         onNavigateAlbum={handleNavigateAlbum}
         getArtistLink={getArtistLink}
         getAlbumLink={getAlbumLink}
+        onSwitchVersion={variantSwitch.onSwitchVersion}
+        showVariantLabels={variantsEnabled}
         {...sharedOnlyProps}
         {...reorderProps}
       />
+      {variantSwitch.modal}
       <PlaylistTrackModals
         entryId={entry.id}
         trackInfo={trackInfo}

@@ -38,6 +38,8 @@ function makeEntry(index: number): QueueEntry {
     libraryAlbumId: 1,
     libraryArtistId: 1,
     favoriteId: null,
+    variantKey: null,
+    variantLabel: null,
   };
 }
 

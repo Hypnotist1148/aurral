@@ -107,8 +107,14 @@ function ManualSubmitIcon({
   return <Download className="artist-icon-sm" aria-hidden="true" />;
 }
 
-function getManualSubmitLabel(selectedSource: ManualSearchSource, mode: ManualSearchMode) {
-  if (selectedSource === "clients") return "Download selected";
+function getManualSubmitLabel(
+  selectedSource: ManualSearchSource,
+  mode: ManualSearchMode,
+  saveAsVariant = false,
+) {
+  if (selectedSource === "clients") {
+    return saveAsVariant ? "Add as another version" : "Download selected";
+  }
   if (selectedSource === "upload") {
     return mode === "replacement" ? "Upload and replace" : "Upload and import";
   }
@@ -617,6 +623,8 @@ function useManualModalState(
   const [draft, setDraft] = useState(initialQuery);
   const [query, setQuery] = useState(initialQuery);
   const [selectedFileId, setSelectedFileId] = useState<number | null>(null);
+  const [saveAsVariant, setSaveAsVariant] = useState(false);
+  const [variantLabel, setVariantLabel] = useState("Another version");
   const [diskPath, setDiskPath] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [selectedSourceId, setSelectedSourceId] = useState("");
@@ -641,6 +649,8 @@ function useManualModalState(
     setDraft(initialQuery);
     setQuery(initialQuery);
     setSelectedFileId(null);
+    setSaveAsVariant(false);
+    setVariantLabel("Another version");
     setDiskPath("");
     setUploadFile(null);
   }
@@ -664,6 +674,10 @@ function useManualModalState(
     setQuery,
     selectedFileId,
     setSelectedFileId,
+    saveAsVariant,
+    setSaveAsVariant,
+    variantLabel,
+    setVariantLabel,
     diskPath,
     setDiskPath,
     uploadFile,
@@ -687,11 +701,82 @@ function useManualModalState(
   };
 }
 
+function shouldOfferVariant(
+  allowSaveAsVariant: boolean | undefined,
+  mode: ManualSearchMode,
+  selectedSource: ManualSearchSource,
+) {
+  return Boolean(allowSaveAsVariant) && mode === "replacement" && selectedSource === "clients";
+}
+
+function variantSelectionFields(
+  showVariantOption: boolean,
+  saveAsVariant: boolean,
+  variantLabel: string,
+) {
+  if (!showVariantOption || !saveAsVariant) return {};
+  return {
+    saveAsVariant: true,
+    variantLabel: variantLabel.trim() || "Another version",
+  };
+}
+
+function ManualVariantOption({
+  visible,
+  checked,
+  label,
+  disabled,
+  onCheckedChange,
+  onLabelChange,
+}: {
+  visible: boolean;
+  checked: boolean;
+  label: string;
+  disabled: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  onLabelChange: (label: string) => void;
+}) {
+  if (!visible) return null;
+  return (
+    <div className="manual-search-modal__variant-option">
+      <label className="artist-checkbox-label">
+        <input
+          type="checkbox"
+          className="artist-checkbox"
+          checked={checked}
+          onChange={(event) => onCheckedChange(event.target.checked)}
+          disabled={disabled}
+        />
+        <span>
+          <strong>Save as another version</strong>
+          <span className="manual-search-modal__hint">
+            Keep the current Library file and add this download as a separate version.
+          </span>
+        </span>
+      </label>
+      {checked ? (
+        <label className="manual-search-modal__variant-label">
+          <span className="artist-field-label">Version label</span>
+          <input
+            className="input input--tall"
+            value={label}
+            maxLength={120}
+            onChange={(event) => onLabelChange(event.target.value)}
+            placeholder="Live, Remix, Another version"
+            disabled={disabled}
+          />
+        </label>
+      ) : null}
+    </div>
+  );
+}
+
 function ManualModalFooter({
   submitting,
   submitDisabled,
   selectedSource,
   mode,
+  saveAsVariant,
   onClose,
   onSubmit,
 }: {
@@ -699,6 +784,7 @@ function ManualModalFooter({
   submitDisabled: boolean;
   selectedSource: ManualSearchSource;
   mode: ManualSearchMode;
+  saveAsVariant: boolean;
   onClose: () => void;
   onSubmit: () => void;
 }) {
@@ -719,7 +805,7 @@ function ManualModalFooter({
         disabled={submitDisabled}
       >
         <ManualSubmitIcon submitting={submitting} selectedSource={selectedSource} />
-        {getManualSubmitLabel(selectedSource, mode)}
+        {getManualSubmitLabel(selectedSource, mode, saveAsVariant)}
       </button>
     </>
   );
@@ -741,11 +827,15 @@ export default function ManualMissingSearchModal(rawProps: {
   mode?: ManualSearchMode;
   playlistId?: string | null;
   onClose: () => void;
-  onQueued?: (job: ManualSearchJob) => void;
+  onQueued?: (
+    job: ManualSearchJob,
+    result?: { savedAsVariant?: boolean; variantLabel?: string },
+  ) => void;
   onLocalFile?: (job: ManualSearchJob) => void;
   localOnly?: boolean;
+  allowSaveAsVariant?: boolean;
 }) {
-  const { job, mode, playlistId, onClose, onQueued, onLocalFile, localOnly } = {
+  const { job, mode, playlistId, onClose, onQueued, onLocalFile, localOnly, allowSaveAsVariant } = {
     ...MODAL_DEFAULTS,
     ...rawProps,
   };
@@ -772,6 +862,7 @@ export default function ManualMissingSearchModal(rawProps: {
     canLinkLibrary: ctxDefaults.canLinkLibrary,
   });
   const selectedSource = resolveSelectedSource(sourceOptions, state.source);
+  const showVariantOption = shouldOfferVariant(allowSaveAsVariant, mode, selectedSource);
   const libraryQueries = useManualLibraryFilesQuery({
     jobId,
     mode,
@@ -834,13 +925,25 @@ export default function ManualMissingSearchModal(rawProps: {
     state.setSubmitting(true);
     state.setActionError("");
     try {
+      const variantFields = variantSelectionFields(
+        showVariantOption,
+        state.saveAsVariant,
+        state.variantLabel,
+      );
       await parseResponse(
         manualSearch.select.$post({
           param: { jobId: encodeURIComponent(job.id) },
-          json: { sessionId: activeSearch.sessionId, resultId: selectedResult.id },
+          json: {
+            sessionId: activeSearch.sessionId,
+            resultId: selectedResult.id,
+            ...variantFields,
+          },
         }),
       );
-      onQueued?.(job);
+      onQueued?.(job, {
+        savedAsVariant: variantFields.saveAsVariant === true,
+        variantLabel: variantFields.variantLabel,
+      });
       onClose();
     } catch (requestError) {
       state.setActionError(
@@ -909,6 +1012,7 @@ export default function ManualMissingSearchModal(rawProps: {
           submitDisabled={submitDisabled}
           selectedSource={selectedSource}
           mode={mode}
+          saveAsVariant={showVariantOption && state.saveAsVariant}
           onClose={onClose}
           onSubmit={handlePrimarySubmit}
         />
@@ -921,6 +1025,7 @@ export default function ManualMissingSearchModal(rawProps: {
         onSelectSource={(id) => {
           state.setSource(id);
           state.setActionError("");
+          if (id !== "clients") state.setSaveAsVariant(false);
         }}
       />
       <ManualSearchBody
@@ -988,6 +1093,14 @@ export default function ManualMissingSearchModal(rawProps: {
           },
           onSelectFile: state.setSelectedFileId,
         }}
+      />
+      <ManualVariantOption
+        visible={showVariantOption}
+        checked={state.saveAsVariant}
+        label={state.variantLabel}
+        disabled={state.submitting}
+        onCheckedChange={state.setSaveAsVariant}
+        onLabelChange={state.setVariantLabel}
       />
     </ModalShell>
   );

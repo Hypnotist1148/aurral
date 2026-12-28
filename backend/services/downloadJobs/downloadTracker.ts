@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { trackVariantsEnabled } from "../../config/constants.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import path from "node:path";
 import type Database from "better-sqlite3";
@@ -133,6 +134,7 @@ type AddJobOptions = {
   cause?: JobCause;
   upgradeForJobId?: string;
   manualReplacementSearch?: boolean;
+  failed?: boolean;
 };
 type SourceCandidate<Source extends PipelinePayload["source"]> =
   Extract<PipelinePayload, { source: Source }> extends { candidates?: (infer Candidate)[] | null }
@@ -297,6 +299,8 @@ const SUMMARY_COLUMNS = [
   "final_path",
   "upgrade_for_job_id",
   "source_video_id",
+  "variant_key",
+  "variant_label",
 ] as const;
 type SummaryRow = Pick<DownloadJobsRow, (typeof SUMMARY_COLUMNS)[number]>;
 type WantedRow = SummaryRow & Pick<DownloadJobsRow, "created_at">;
@@ -676,23 +680,30 @@ const requireRowId = (id: string | null) => id ?? "";
 const errorText = (error: string | Error | null) =>
   typeof error === "string" ? error : (error && error.message) || null;
 
+const nullableText = (value: string | null | undefined) => value || null;
+
+function summaryDuration(value: number | string | null) {
+  if (value == null) return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
 function rowToSummary(row: SummaryRow) {
   const summary = {
     id: requireRowId(row.id),
     artistName: row.artist_name,
     trackName: row.track_name,
-    albumName: row.album_name || null,
-    albumMbid: row.album_mbid || null,
-    trackMbid: row.track_mbid || null,
-    durationMs:
-      row.duration_ms != null && Number.isFinite(Number(row.duration_ms))
-        ? Number(row.duration_ms)
-        : null,
+    albumName: nullableText(row.album_name),
+    albumMbid: nullableText(row.album_mbid),
+    trackMbid: nullableText(row.track_mbid),
+    durationMs: summaryDuration(row.duration_ms),
     playlistId: row.owner_id || row.owner_type,
     playlistType: row.owner_type || row.owner_id,
-    startedByPlaylist: row.started_by_playlist || null,
-    upgradeForJobId: row.upgrade_for_job_id || null,
-    sourceVideoId: row.source_video_id || null,
+    startedByPlaylist: nullableText(row.started_by_playlist),
+    upgradeForJobId: nullableText(row.upgrade_for_job_id),
+    sourceVideoId: nullableText(row.source_video_id),
+    variantKey: nullableText(row.variant_key),
+    variantLabel: nullableText(row.variant_label),
   };
   return Object.assign(summary, storedJobState(row));
 }
@@ -788,6 +799,8 @@ const STORED_FIELDS = {
   upgradeForJobId: text("upgrade_for_job_id"),
   manualReplacementSearch: flag("manual_replacement_search"),
   sourceVideoId: text("source_video_id"),
+  variantKey: text("variant_key"),
+  variantLabel: text("variant_label"),
 };
 type StoredFields = {
   [Key in keyof typeof STORED_FIELDS]: ReturnType<(typeof STORED_FIELDS)[Key]["read"]>;
@@ -1012,6 +1025,8 @@ const trackFieldsOf = (track: Partial<DownloadTrackInput>) => ({
   albumTrackTitles: normalizeStringList(track.albumTrackTitles),
   artistAliases: normalizeStringList(track.artistAliases),
   sourceVideoId: trimOrNull(track.sourceVideoId),
+  variantKey: trimOrNull(track.variantKey),
+  variantLabel: trimOrNull(track.variantLabel),
 });
 
 const placeOn = (release: ReleaseManifest, index: number) => {
@@ -1076,6 +1091,8 @@ export const pipelineTrackOf = (job: Omit<DownloadJob, "playlistId" | "playlistT
   albumTrackTitles: job.albumTrackTitles,
   artistAliases: job.artistAliases,
   sourceVideoId: job.sourceVideoId ?? null,
+  variantKey: job.variantKey ?? null,
+  variantLabel: job.variantLabel ?? null,
 });
 
 function pipelineAllowedSources(job: DownloadJob, automaticUpgrade: boolean) {
@@ -1205,6 +1222,11 @@ function directTransferSource(jobId: string) {
   return getFriendLibraryDownload(jobId) ? "friend-library" : null;
 }
 
+function jobStatusFor(options: AddJobOptions) {
+  if (options.failed) return "failed" as const;
+  return options.saved ? ("saved" as const) : ("pending" as const);
+}
+
 function newJobFields(track: DownloadTrackInput, playlistId: string, options: AddJobOptions) {
   return {
     id: randomUUID(),
@@ -1218,7 +1240,7 @@ function newJobFields(track: DownloadTrackInput, playlistId: string, options: Ad
     cause: options.cause ?? null,
     upgradeForJobId: options.upgradeForJobId ?? null,
     manualReplacementSearch: options.manualReplacementSearch === true,
-    status: options.saved ? ("saved" as const) : ("pending" as const),
+    status: jobStatusFor(options),
     createdAt: Date.now(),
   };
 }
@@ -1327,7 +1349,16 @@ export class DownloadTracker {
   setSourceVideoId(id: string, sourceVideoId: string | null) {
     const job = this.getJob(id);
     if (!job || job.sourceVideoId === sourceVideoId) return false;
-    return saveFields(id, { sourceVideoId });
+    return saveFields(id, {
+      sourceVideoId,
+      ...(trackVariantsEnabled() && sourceVideoId && { variantKey: `youtube:${sourceVideoId}` }),
+    });
+  }
+
+  setVariantFields(id: string, variantKey: string | null, variantLabel: string | null) {
+    const job = this.getJob(id);
+    if (!job || (job.variantKey === variantKey && job.variantLabel === variantLabel)) return false;
+    return saveFields(id, { variantKey, variantLabel });
   }
 
   setAlbumGrabAttempted(id: string, albumGrabAttempted: boolean) {
@@ -1751,6 +1782,58 @@ export class DownloadTracker {
     );
   }
 
+  enqueueManualVariantSelection(
+    sourceJobId: string,
+    selection: ManualSelection,
+    variant: { variantKey: string; variantLabel: string },
+  ) {
+    if (!trackVariantsEnabled()) return null;
+    const source = this.getJob(sourceJobId);
+    if (
+      !source ||
+      source.playlistType !== "library" ||
+      source.status !== "done" ||
+      !source.finalPath ||
+      !variant.variantKey
+    ) {
+      return null;
+    }
+    const jobId = this.addJob(
+      {
+        artistName: source.artistName,
+        trackName: source.trackName,
+        albumName: source.albumName,
+        artistMbid: source.artistMbid,
+        albumMbid: source.albumMbid,
+        releaseMbid: source.releaseMbid,
+        trackMbid: source.trackMbid,
+        releaseYear: source.releaseYear,
+        durationMs: source.durationMs,
+        trackNumber: source.trackNumber,
+        discNumber: source.discNumber,
+        albumTrackCount: source.albumTrackCount,
+        albumTrackTitles: source.albumTrackTitles,
+        artistAliases: source.artistAliases,
+        reason: source.reason,
+        variantKey: variant.variantKey,
+        variantLabel: variant.variantLabel,
+      },
+      "library",
+      {
+        playlistId: "library",
+        failed: true,
+        requestKind: "track",
+        cause: { kind: "request", playlistId: null },
+      },
+    );
+    if (!jobId) return null;
+    if (!this._queueManualPick(() => this.getJob(jobId), selection)) {
+      this.removeJob(jobId);
+      return null;
+    }
+    return jobId;
+  }
+
   // The jobs a queued step still carries for their current attempt. The
   // dispatched mark lives in memory, so a new process takes it back for each
   // step's own job. The album tracks it holds stay unmarked to take it over.
@@ -2033,7 +2116,9 @@ export class DownloadTracker {
           downloadClientId: null,
         }),
     };
-    const jobs = this.getDoneByFinalPath(sourcePath);
+    const jobs = this.getDoneByFinalPath(sourcePath).filter(
+      (job) => !upgrade?.variantKey || job.variantKey === upgrade.variantKey,
+    );
     for (const job of jobs) this._change(job, values, { activity: false });
     return jobs;
   }

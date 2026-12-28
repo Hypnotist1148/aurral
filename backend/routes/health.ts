@@ -4,6 +4,7 @@ import type { AppSettings } from "../db/helpers/settings.ts";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
+import { trackVariantsEnabled } from "../config/constants.ts";
 import { API_CONTRACT } from "../../lib/apiContract.ts";
 import { APP_VERSION } from "../config/constants.ts";
 import { wrappedSeason } from "../../lib/wrapped.ts";
@@ -236,6 +237,7 @@ type BootstrapPayload = {
   ssoOnly: boolean;
   onboardingRequired: boolean;
   dateTimeFormat: string;
+  trackVariantsEnabled: boolean;
   token?: string;
   user?: Pick<RequestUser, "id" | "username" | "role" | "permissions">;
   authUser?: string;
@@ -294,6 +296,7 @@ function buildBootstrapPayload(
     ssoOnly: true,
     onboardingRequired: !onboardingDone,
     dateTimeFormat: settings.dateTimeFormat,
+    trackVariantsEnabled: trackVariantsEnabled(),
     timestamp: new Date().toISOString(),
     appVersion: APP_VERSION,
     api: API_CONTRACT,

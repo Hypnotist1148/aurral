@@ -30,6 +30,8 @@ interface ImportedTrack {
   releaseMbid?: unknown;
   trackNumber?: unknown;
   discNumber?: unknown;
+  variantKey?: unknown;
+  variantLabel?: unknown;
 }
 
 type ImportedValue = ImportedTrack | string | number | boolean | unknown[] | null | undefined;
@@ -103,6 +105,15 @@ const firstNonEmpty = (...values: unknown[]) => {
 const guestArtwork = (url: unknown) =>
   GUEST && typeof url === "string" ? { artworkUrl: url } : {};
 
+const playlistVariantFields = (track: ImportedTrack) => {
+  const variantKey = firstNonEmpty(track.variantKey);
+  const variantLabel = firstNonEmpty(track.variantLabel);
+  return {
+    ...(variantKey && { variantKey }),
+    ...(variantLabel && { variantLabel }),
+  };
+};
+
 export const normalizePlaylistTrackEntry = (track: ImportedValue) => {
   if (!track || typeof track !== "object" || Array.isArray(track)) return null;
   const artistName = firstNonEmpty(track.artistName, track.artist, track.artist_name);
@@ -123,6 +134,7 @@ export const normalizePlaylistTrackEntry = (track: ImportedValue) => {
     reason: track.reason ? String(track.reason).trim() : null,
     libraryTrackId: positiveInteger(track.libraryTrackId),
     libraryAlbumId: positiveInteger(track.libraryAlbumId),
+    ...playlistVariantFields(track),
     ...albumPlacement(track),
   };
 };
@@ -145,6 +157,8 @@ interface StaticPlaylistTrackInput {
   reason?: string | null;
   libraryTrackId?: string | number | null;
   libraryAlbumId?: string | number | null;
+  variantKey?: string | null;
+  variantLabel?: string | null;
 }
 
 const STATIC_TRACK_DEFAULTS = {

@@ -1528,6 +1528,7 @@ test("YouTube Music sync stores source metadata and backfills one unambiguous le
     assert.deepEqual(synced.sourceMetadata, sourceMetadata);
     assert.equal(synced.canonicalJobId, legacyJobId);
     assert.equal(downloadTracker.getJob(legacyJobId)?.sourceVideoId, sourceVideoId);
+    assert.equal(downloadTracker.getJob(legacyJobId)?.variantKey, `youtube:${sourceVideoId}`);
   } finally {
     downloadWorker.start = originalStart;
     downloadWorker.stop();

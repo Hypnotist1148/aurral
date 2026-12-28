@@ -115,6 +115,7 @@ const DeleteTrackModal = lazy(() =>
   })),
 );
 const LibraryInfoModal = lazy(() => import("../LibraryInfoModal"));
+const TrackVariantsModal = lazy(() => import("../TrackVariantsModal"));
 const AlbumMatchModal = lazy(() =>
   import("./MatchModal").then((module) => ({ default: module.AlbumMatchModal })),
 );
@@ -135,6 +136,7 @@ import {
   waitForLibraryScan,
 } from "./libraryShared.tsx";
 import { resolveTrackArtistIdentity, resolveTrackArtistLink } from "./trackArtistLink.ts";
+import { variantGroupForTrack } from "./trackVariants.ts";
 import { getApiErrorMessage, getApiErrorText } from "../../utils/api/errors.ts";
 import {
   buildStaticPlaylistTrackPayload,
@@ -148,6 +150,58 @@ type LibraryInfoState = LibraryTarget & {
   album?: LibraryAlbum | null;
   trackNumber?: number | null;
 };
+
+type TrackVariantsState = {
+  title: string;
+  currentId: string;
+  variants: LibraryPageTrack[];
+  context: LibraryPageTrack[];
+};
+
+function variantBadgeData(
+  track: LibraryPageTrack,
+  tracks: LibraryPageTrack[],
+  variantsEnabled: boolean,
+) {
+  if (!variantsEnabled) return { variant: "", group: [track] };
+  return {
+    variant: track.variantLabel?.trim() || "",
+    group: variantGroupForTrack(track, tracks),
+  };
+}
+
+function TrackVariantBadge({
+  variant,
+  group,
+  title,
+  onOpen,
+}: {
+  variant: string;
+  group: LibraryPageTrack[];
+  title: string;
+  onOpen: () => void;
+}) {
+  if (group.length > 1) {
+    return (
+      <button
+        type="button"
+        className="native-library-track__variant native-library-track__variant--button"
+        aria-label={`Versions of ${title}: ${group.length}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpen();
+        }}
+      >
+        {variant || `Versions (${group.length})`}
+        {variant ? (
+          <span className="native-library-track__variant-count"> · {group.length}</span>
+        ) : null}
+      </button>
+    );
+  }
+  if (!variant) return null;
+  return <span className="native-library-track__variant">{variant}</span>;
+}
 
 type ArtworkEditorState = {
   kind: "album" | "track";
@@ -383,6 +437,7 @@ export function useLibraryActions({
 }) {
   const previewQuery = forcePreview ? "?preview=1" : "";
   const { hasPermission, hasFeature } = useAuth();
+  const variantsEnabled = hasFeature("trackVariants");
   const { albumDownloadMenuItem, trackDownloadMenuItem } = useDeviceDownload();
   const shareLibrary = useLibraryShareAction();
   const tasteItem = useTasteMenuItem();
@@ -443,6 +498,7 @@ export function useLibraryActions({
   const [manualReplacement, setManualReplacement] = useState<ManualSearchJob | null>(null);
   const [libraryRemoval, setLibraryRemoval] = useState<LibraryRemoval | null>(null);
   const [libraryInfo, setLibraryInfo] = useState<LibraryInfoState | null>(null);
+  const [trackVariants, setTrackVariants] = useState<TrackVariantsState | null>(null);
   const [artworkEditor, setArtworkEditor] = useState<ArtworkEditorState | null>(null);
   const [matchAlbum, setMatchAlbum] = useState<{
     album: LibraryAlbum;
@@ -1870,12 +1926,36 @@ export function useLibraryActions({
     track: LibraryPageTrack,
     trackFriend: ReturnType<typeof resolveTrackFriend>,
     album: LibraryAlbum | null | undefined,
+    tracks: LibraryPageTrack[],
   ) => {
-    if (trackFriend || trackMonitoring.isMonitored(track, album?.id ?? null)) return null;
+    const unmonitored = !trackFriend && !trackMonitoring.isMonitored(track, album?.id ?? null);
+    const { variant, group } = variantBadgeData(track, tracks, variantsEnabled);
+    const title = track.title || "Track";
+    const badge = (
+      <TrackVariantBadge
+        variant={variant}
+        group={group}
+        title={title}
+        onOpen={() =>
+          setTrackVariants({
+            title,
+            currentId: String(track.id),
+            variants: group,
+            context: tracks,
+          })
+        }
+      />
+    );
+    if (!unmonitored && group.length <= 1 && !variant) return null;
     return (
-      <span className="native-library-track__unmonitored" role="img" aria-label="Not watching">
-        <EyeOff aria-hidden="true" />
-      </span>
+      <>
+        {badge}
+        {unmonitored ? (
+          <span className="native-library-track__unmonitored" role="img" aria-label="Not watching">
+            <EyeOff aria-hidden="true" />
+          </span>
+        ) : null}
+      </>
     );
   };
 
@@ -1935,7 +2015,7 @@ export function useLibraryActions({
       key: track.id,
       number: index + 1,
       title: display.title,
-      badge: buildTrackRowBadge(track, trackFriend, album),
+      badge: buildTrackRowBadge(track, trackFriend, album, tracks),
       downloadStatus: download?.status,
       subtitle: display.artistName,
       artist: { label: display.artistName, to: display.artistLink },
@@ -2096,9 +2176,15 @@ export function useLibraryActions({
           <ManualMissingSearchModal
             job={manualReplacement}
             mode="replacement"
+            allowSaveAsVariant={variantsEnabled}
             onClose={() => setManualReplacement(null)}
-            onQueued={(job) => {
-              showSuccess(`Replacing ${job.trackName || "selected track"}`);
+            onQueued={(job, result) => {
+              const trackName = job.trackName || "selected track";
+              showSuccess(
+                result?.savedAsVariant
+                  ? `Downloading another version of ${trackName}${result.variantLabel ? `: ${result.variantLabel}` : ""}`
+                  : `Replacing ${trackName}`,
+              );
               void refreshActiveDownloads();
             }}
             onLocalFile={(job) => {
@@ -2113,6 +2199,21 @@ export function useLibraryActions({
       {libraryInfo ? (
         <Suspense fallback={null}>
           <LibraryInfoModal item={libraryInfo} onClose={() => setLibraryInfo(null)} />
+        </Suspense>
+      ) : null}
+      {trackVariants ? (
+        <Suspense fallback={null}>
+          <TrackVariantsModal
+            title={trackVariants.title}
+            variants={trackVariants.variants}
+            currentTrackId={trackVariants.currentId}
+            favoriteFor={(track) => favoriteFor("song", track)}
+            onPlay={(track) => {
+              setTrackVariants(null);
+              playTrack(track, trackVariants.context);
+            }}
+            onClose={() => setTrackVariants(null)}
+          />
         </Suspense>
       ) : null}
       {renderArtworkEditorModal()}

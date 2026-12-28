@@ -2,7 +2,7 @@ import { existsSync } from "fs";
 import fs from "fs/promises";
 import path from "path";
 import { readIsrc } from "./trackMatching/nativeMatcher.ts";
-import type { ICommonTagsResult, IFormat, IOptions } from "music-metadata";
+import type { IAudioMetadata, ICommonTagsResult, IFormat, IOptions } from "music-metadata";
 import { parseFile } from "./musicMetadata.ts";
 import { db } from "../config/db-sqlite.ts";
 import { FLOW_DOWNLOAD_DIRS } from "./downloadPaths.ts";
@@ -70,6 +70,7 @@ import {
 type ScannedMetadata = {
   common?: Partial<ICommonTagsResult>;
   format?: Partial<IFormat>;
+  native?: IAudioMetadata["native"];
 };
 
 type MetadataEnrichment = DownloadTrackFields | null | undefined;
@@ -365,6 +366,7 @@ function buildRecordIdentityKeys(params: {
   discNumber: number;
   trackNumber: number;
   title: string;
+  variantKey?: string | null;
 }) {
   const artistKey =
     (params.artistMbid && buildIdentityKey("mbid", params.artistMbid)) ||
@@ -373,7 +375,7 @@ function buildRecordIdentityKeys(params: {
     (params.releaseGroupMbid && buildIdentityKey("release-group", params.releaseGroupMbid)) ||
     (params.albumMbid && buildIdentityKey("album", params.albumMbid)) ||
     buildFallbackIdentityKey("album", artistKey, params.albumName);
-  const trackKey =
+  const recordingKey =
     (params.trackMbid && buildIdentityKey("recording", params.trackMbid)) ||
     buildFallbackIdentityKey(
       "track",
@@ -382,7 +384,10 @@ function buildRecordIdentityKeys(params: {
       params.trackNumber,
       params.title,
     );
-  return { artistKey, albumKey, trackKey };
+  const trackKey = params.variantKey
+    ? (buildIdentityKey("variant", params.variantKey) ?? recordingKey)
+    : recordingKey;
+  return { artistKey, albumKey, trackKey, recordingKey };
 }
 
 function buildRecordQuality(format: ScannedMetadata["format"]) {
@@ -394,6 +399,14 @@ function buildRecordQuality(format: ScannedMetadata["format"]) {
       sampleRate: finiteNumeric(format?.sampleRate),
       bitsPerSample: finiteNumeric(format?.bitsPerSample),
     },
+  };
+}
+
+function readEmbeddedVariantFields(metadata: ScannedMetadata) {
+  const embedded = readEmbeddedAurralIdentity(metadata);
+  return {
+    variantKey: text(embedded.variantKey) || null,
+    variantLabel: text(embedded.variantLabel) || null,
   };
 }
 
@@ -412,6 +425,7 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
   const albumMbid = normalizeMbid(common.mbReleaseId);
   const releaseGroupMbid = normalizeMbid(common.mbReleaseGroupId);
   const trackMbid = normalizeMbid(common.mbRecordingId);
+  const { variantKey, variantLabel } = readEmbeddedVariantFields(metadata);
   const keys = buildRecordIdentityKeys({
     artistMbid: artist.artistMbid,
     artistName: artist.artistName,
@@ -422,11 +436,14 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
     discNumber,
     trackNumber,
     title,
+    variantKey,
   });
 
   const { genres: _ignoredGenres, ...nonGenreTags } = common;
   return {
     ...keys,
+    variantKey,
+    variantLabel,
     artistMbid: artist.artistMbid,
     artistMbids: artist.artistMbids,
     artistName: artist.artistName,
@@ -854,7 +871,7 @@ function findListedTrackForScan(
   albumKey: string | null,
   isLegacyPath: boolean,
 ) {
-  if (record.trackMbid || isLegacyPath) return null;
+  if (record.variantKey || record.trackMbid || isLegacyPath) return null;
   const unchangedFile = Boolean(
     existing && Number(existing.size) === stat.size && Number(existing.mtime_ms) === stat.mtimeMs,
   );
@@ -1061,6 +1078,9 @@ function upsertIndexedTrackRow(params: {
       ...readRawLibraryMetadata(listedTrack?.metadata_json),
       ...record.trackMetadata,
     },
+    variantKey: record.variantKey,
+    variantLabel: record.variantLabel,
+    recordingKey: record.recordingKey,
     monitored,
     syncSearch: effectiveSyncSearch,
   });

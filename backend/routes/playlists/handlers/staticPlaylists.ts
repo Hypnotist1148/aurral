@@ -24,6 +24,10 @@ import {
   reorderStaticPlaylistTracks,
   setSmartOrganize,
 } from "../../../services/playlists/playlistOperations.ts";
+import {
+  listPlaylistTrackVariants,
+  switchPlaylistTrackVariant,
+} from "../../../services/playlists/playlistVariants.ts";
 import { getStaticPlaylistRecommendations } from "../../../services/playlists/playlistRecommendations.ts";
 import { syncStaticPlaylistImport } from "../../../services/importLists/importListSync.ts";
 import {
@@ -84,6 +88,8 @@ const playlistTrack = v.object({
   libraryAlbumId: text,
   sourceVideoId: text,
   sourceMetadata: v.optional(v.unknown()),
+  variantKey: text,
+  variantLabel: text,
 });
 const playlistTracks = v.nullish(v.array(playlistTrack));
 
@@ -102,6 +108,14 @@ const recommendationsQuery = v.object({
 });
 const memberInput = v.object({ username: v.pipe(v.string(), v.trim(), v.nonEmpty()) });
 const bulkInput = v.object({ jobIds: v.array(v.string()) });
+const variantInput = v.object({
+  libraryTrackId: v.pipe(
+    v.union([v.string(), v.number()]),
+    v.transform((value) => Number(value)),
+    v.integer(),
+    v.minValue(1),
+  ),
+});
 const orderInput = v.union([
   v.object({
     jobIds: v.pipe(
@@ -364,6 +378,19 @@ const memberEditFailed = <E extends AppEnv>(c: Context<E>, error: unknown) => {
     errorStatus(failure),
   );
 };
+
+function variantErrorResponse<E extends AppEnv>(c: Context<E>, error: string) {
+  if (error === "disabled") return c.json({ error: "Track versions are disabled" }, 409);
+  if (error === "invalidVariant") return c.json({ error: "Choose a valid version" }, 400);
+  if (error === "notVariant")
+    return c.json({ error: "That is not another version of this recording" }, 409);
+  if (error === "alreadyInPlaylist") {
+    return c.json({ error: "That version is already in this playlist" }, 409);
+  }
+  if (error === "missingPlaylist") return c.json({ error: "Playlist not found" }, 404);
+  if (error === "missingJob") return c.json({ error: "Track not found" }, 404);
+  return c.json({ error: "Library version not found" }, 404);
+}
 
 const staticPlaylistRoutes = new Hono<AppEnv>()
   .post(
@@ -639,6 +666,45 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       );
     }
   })
+  .get("/:playlistId/tracks/:jobId/variants", requirePlaylistAccess, (c) => {
+    const playlist = getAccessibleStaticPlaylist(c.var.user, c.req.param("playlistId"));
+    if (!playlist) return c.json({ error: "Playlist not found" }, 404);
+    const result = listPlaylistTrackVariants(playlist.id, c.req.param("jobId"));
+    if ("error" in result) return variantErrorResponse(c, result.error);
+    return c.json(result, 200);
+  })
+  .post(
+    "/:playlistId/tracks/:jobId/variant",
+    requirePlaylistAccess,
+    validate("json", variantInput),
+    async (c) => {
+      const playlist = getAccessibleStaticPlaylist(c.var.user, c.req.param("playlistId"));
+      if (!playlist) return c.json({ error: "Playlist not found" }, 404);
+      if (isSyncedStaticPlaylist(playlist)) {
+        return c.json({ error: SYNCED_READ_ONLY_ERROR }, 409);
+      }
+      if (playlist.memberUserIds) {
+        return c.json(
+          { error: "Add, remove, or reorder tracks on a playlist with collaborators" },
+          409,
+        );
+      }
+      try {
+        const result = await switchPlaylistTrackVariant({
+          playlistId: playlist.id,
+          jobId: c.req.param("jobId"),
+          libraryTrackId: c.req.valid("json").libraryTrackId,
+        });
+        if (!result.success) return variantErrorResponse(c, result.error);
+        return c.json(result, 200);
+      } catch (error) {
+        return c.json(
+          { error: "Failed to switch playlist version", message: asAppError(error)?.message },
+          500,
+        );
+      }
+    },
+  )
   .delete("/:playlistId/tracks/:jobId", requirePlaylistAccess, async (c) => {
     try {
       const playlistId = c.req.param("playlistId");

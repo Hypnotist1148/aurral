@@ -4,6 +4,7 @@ import { classifyLibraryFileQuality } from "../qualityProfile.ts";
 import { flowPlaylistConfig } from "./flowPlaylistConfig.ts";
 import {
   orderJobsByPlaylistTracks,
+  sourceVariantFields,
   type PlaylistTrack,
   type PlaylistTrackInput,
 } from "./playlistTracks.ts";
@@ -125,6 +126,9 @@ function synthesizedMetadataFields(
     durationMs:
       media.duration_ms ?? (typeof track.durationMs === "number" ? track.durationMs : null),
     sourceVideoId: stringOrNull(track.sourceVideoId),
+    variantKey: null,
+    variantLabel: null,
+    ...sourceVariantFields(track),
   };
 }
 

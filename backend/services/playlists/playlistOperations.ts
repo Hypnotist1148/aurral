@@ -27,6 +27,7 @@ import {
   filterMissingPlaylistTracks,
   normalizePlaylistTrack,
   recordingsConflict,
+  sourceVariantFields,
 } from "./playlistTracks.ts";
 import {
   fileExists,
@@ -562,19 +563,45 @@ async function appendStaticPlaylistTracks({
   };
 }
 
+const trackVariantKey = (track: PlaylistTrackInput | null | undefined) =>
+  sourceVariantFields(track).variantKey;
+
+const variantKeysConflict = (
+  left: PlaylistTrackInput | null | undefined,
+  right: PlaylistTrackInput | null | undefined,
+) => {
+  const leftKey = trackVariantKey(left);
+  const rightKey = trackVariantKey(right);
+  return Boolean(leftKey && rightKey && leftKey !== rightKey);
+};
+
 function sourceIdentityChanged(current: StaticPlaylist["tracks"][number], track: PlaylistTrack) {
   return Boolean(
-    track.sourceVideoId && current.sourceVideoId && track.sourceVideoId !== current.sourceVideoId,
+    (track.sourceVideoId &&
+      current.sourceVideoId &&
+      track.sourceVideoId !== current.sourceVideoId) ||
+    variantKeysConflict(current, track),
   );
 }
 
 function preservedSourceFields(current: StaticPlaylist["tracks"][number], track: PlaylistTrack) {
+  const currentVariant = sourceVariantFields(current);
+  const trackVariant = sourceVariantFields(track);
   if (sourceIdentityChanged(current, track)) {
-    return { sourceVideoId: track.sourceVideoId, sourceMetadata: track.sourceMetadata };
+    return {
+      sourceVideoId: track.sourceVideoId,
+      sourceMetadata: track.sourceMetadata,
+      ...(trackVariant.variantKey && { variantKey: trackVariant.variantKey }),
+      ...(trackVariant.variantLabel && { variantLabel: trackVariant.variantLabel }),
+    };
   }
+  const variantKey = trackVariant.variantKey ?? currentVariant.variantKey;
+  const variantLabel = trackVariant.variantLabel ?? currentVariant.variantLabel;
   return {
     sourceVideoId: track.sourceVideoId ?? current.sourceVideoId,
     sourceMetadata: track.sourceMetadata ?? current.sourceMetadata,
+    ...(variantKey && { variantKey }),
+    ...(variantLabel && { variantLabel }),
   };
 }
 
@@ -610,23 +637,48 @@ type TrackMatchContext = {
   candidates: Map<string, number[]>;
 };
 
+function legacyDurationAgrees(current: StaticPlaylist["tracks"][number], track: PlaylistTrack) {
+  const currentDuration = Number(current.durationMs);
+  const trackDuration = Number(track.durationMs);
+  if (!Number.isFinite(currentDuration) || !Number.isFinite(trackDuration)) return true;
+  if (currentDuration <= 0 || trackDuration <= 0) return true;
+  return Math.abs(currentDuration - trackDuration) <= 2000;
+}
+
 function legacyLibraryLinkAllowed(
   current: StaticPlaylist["tracks"][number],
   track: PlaylistTrack,
   identity: string,
   context: TrackMatchContext,
 ) {
-  if (!track.sourceVideoId || current.sourceVideoId) return true;
-  // Legacy rows have no source video ID. Only carry their Library link to a
+  const trackVariant = trackVariantKey(track);
+  if (!trackVariant && !track.sourceVideoId) return true;
+  if (trackVariantKey(current) || current.sourceVideoId) return true;
+  // Legacy rows have no source identity. Only carry their Library link to a
   // synced source entry when the identity is unambiguous and the length agrees;
   // ambiguous remixes become fresh exact-source entries.
   if ((context.incomingCounts.get(identity) ?? 0) !== 1) return false;
   if ((context.candidates.get(identity)?.length ?? 0) !== 1) return false;
-  const currentDuration = Number(current.durationMs);
-  const trackDuration = Number(track.durationMs);
-  if (!Number.isFinite(currentDuration) || !Number.isFinite(trackDuration)) return true;
-  if (currentDuration <= 0 || trackDuration <= 0) return true;
-  return Math.abs(currentDuration - trackDuration) <= 2000;
+  return legacyDurationAgrees(current, track);
+}
+
+function currentTrackIdentityConflicts(
+  current: StaticPlaylist["tracks"][number],
+  track: PlaylistTrack,
+  job: DownloadJob,
+) {
+  if (
+    track.sourceVideoId &&
+    current.sourceVideoId &&
+    track.sourceVideoId !== current.sourceVideoId
+  ) {
+    return true;
+  }
+  if (variantKeysConflict(current, track)) return true;
+  if (track.sourceVideoId && job.sourceVideoId && job.sourceVideoId !== track.sourceVideoId) {
+    return true;
+  }
+  return variantKeysConflict(track, job);
 }
 
 function currentTrackCanMatch(
@@ -635,21 +687,11 @@ function currentTrackCanMatch(
   identity: string,
   context: TrackMatchContext,
 ) {
-  if (recordingsConflict(current, track)) return false;
-  if (
-    track.sourceVideoId &&
-    current.sourceVideoId &&
-    track.sourceVideoId !== current.sourceVideoId
-  ) {
-    return false;
-  }
+  const job = downloadTracker.getJob(current.canonicalJobId);
+  if (!job || recordingsConflict(current, track)) return false;
+  if (currentTrackIdentityConflicts(current, track, job)) return false;
   if (!legacyLibraryLinkAllowed(current, track, identity, context)) return false;
   const merged = mergePreservedPlaylistTrack(current, track);
-  const job = downloadTracker.getJob(current.canonicalJobId);
-  if (!job) return false;
-  if (track.sourceVideoId && job.sourceVideoId && job.sourceVideoId !== track.sourceVideoId) {
-    return false;
-  }
   return !recordingsConflict(job, merged) && !jobAlbumConflicts(job, merged);
 }
 

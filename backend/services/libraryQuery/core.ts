@@ -137,6 +137,9 @@ export type LibraryCanonicalRow = {
   track_monitored: LibraryTracksRow["monitored"];
   track_created_at: LibraryTracksRow["created_at"];
   track_metadata_json: LibraryTracksRow["metadata_json"];
+  track_variant_key: LibraryTracksRow["variant_key"];
+  track_variant_label: LibraryTracksRow["variant_label"];
+  track_recording_key: LibraryTracksRow["recording_key"];
   track_catalog_genres?: string | null;
   track_file_genres?: string | null;
   disc_number: LibraryAlbumTracksRow["disc_number"];
@@ -385,6 +388,9 @@ export const CANONICAL_SELECT = `SELECT
   track.monitored AS track_monitored,
   track.created_at AS track_created_at,
   track.metadata_json AS track_metadata_json,
+  track.variant_key AS track_variant_key,
+  track.variant_label AS track_variant_label,
+  track.recording_key AS track_recording_key,
   ${indexedGenresSelectSql("tracks", "track.id", "catalog")} AS track_catalog_genres,
   ${indexedGenresSelectSql("tracks", "track.id", "file")} AS track_file_genres,
   album_track.disc_number,
@@ -463,6 +469,9 @@ export interface LibraryTrack {
   libraryArtistId?: number | null;
   createdAt: number;
   metadata: Record<string, unknown> | null;
+  variantKey?: string | null;
+  variantLabel?: string | null;
+  recordingKey?: string | null;
   monitored: boolean;
   albums: LibraryTrackAlbumRef[];
   files: LibraryTrackFile[];
@@ -636,6 +645,9 @@ function upsertRowEntities(
       ...(trackArtistMbids?.length && { artistMbids: trackArtistMbids }),
       createdAt: row.track_created_at,
       metadata: readLibraryMetadata(row.track_metadata_json),
+      variantKey: row.track_variant_key ?? null,
+      variantLabel: row.track_variant_label ?? null,
+      recordingKey: row.track_recording_key ?? null,
       indexedGenres: toIndexedEntityGenres(row.track_catalog_genres, row.track_file_genres),
       monitored: relationMonitored,
       albums: [],

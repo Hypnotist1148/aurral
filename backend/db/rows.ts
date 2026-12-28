@@ -150,6 +150,8 @@ export interface DownloadJobsRow {
   quality_upgrade_misses: number;
   album_announced: number;
   source_video_id: string | null;
+  variant_key: string | null;
+  variant_label: string | null;
 }
 
 export interface DownloadJobsRevisionRow {
@@ -568,6 +570,9 @@ export interface LibraryTracksRow {
   created_at: number;
   updated_at: number;
   monitored: number;
+  variant_key: string | null;
+  variant_label: string | null;
+  recording_key: string | null;
 }
 
 export interface ListenHistorySourcesRow {
@@ -661,6 +666,8 @@ export interface PlaylistTracksRow {
   added_at: number | null;
   source_video_id: string | null;
   source_metadata_json: string | null;
+  variant_key: string | null;
+  variant_label: string | null;
 }
 
 export interface PlaylistsRow {

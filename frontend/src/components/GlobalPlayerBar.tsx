@@ -395,6 +395,8 @@ function buildTrackSavePayload(
       durationMs: currentTrack.durationMs,
       libraryTrackId: currentTrack.libraryTrackId,
       libraryAlbumId: currentTrack.libraryAlbumId,
+      variantKey: currentTrack.variantKey,
+      variantLabel: currentTrack.variantLabel,
     });
   return { ...base, id: String(currentTrack.id) };
 }
@@ -637,6 +639,7 @@ function NowPlayingSheetMeta({
       <PlayerSubtitle
         className="now-playing__subtitle"
         isPreview={currentTrack.isPreview}
+        variantLabel={currentTrack.variantLabel}
         artistLabel={artistLabel}
         artistPath={artistPath}
         albumLabel={albumLabel}
@@ -1097,6 +1100,7 @@ function DesktopPlayerTrackInfo({
         <PlayerSubtitle
           className="global-player__subtitle"
           isPreview={currentTrack.isPreview}
+          variantLabel={currentTrack.variantLabel}
           artistLabel={artistLabel}
           artistPath={artistPath}
           albumLabel={albumLabel}

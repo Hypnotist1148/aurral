@@ -524,7 +524,7 @@ const insertTracksBatchStmt = db.prepare<[string, string]>(`
     canonical_job_id, artist_name, track_name, album_name, artist_mbid, album_mbid,
     track_mbid, release_mbid, release_year, duration_ms, track_number, disc_number,
     artist_aliases_json, reason, added_by_user_id, smart_pending, added_at,
-    source_video_id, source_metadata_json
+    source_video_id, source_metadata_json, variant_key, variant_label
   )
   SELECT
     json_extract(value, '$.membershipId'),
@@ -550,7 +550,9 @@ const insertTracksBatchStmt = db.prepare<[string, string]>(`
     json_extract(value, '$.smartPending'),
     json_extract(value, '$.addedAt'),
     json_extract(value, '$.sourceVideoId'),
-    json_extract(value, '$.sourceMetadataJson')
+    json_extract(value, '$.sourceMetadataJson'),
+    json_extract(value, '$.variantKey'),
+    json_extract(value, '$.variantLabel')
   FROM json_each(?)
 `);
 const deletePlaylistStmt = db.prepare<[string]>("DELETE FROM playlists WHERE id = ?");
@@ -692,6 +694,8 @@ function rowSourceFields(row: PlaylistTracksRow) {
   return {
     ...(sourceVideoId && { sourceVideoId }),
     ...(sourceMetadata && { sourceMetadata }),
+    ...(row.variant_key && { variantKey: row.variant_key }),
+    ...(row.variant_label && { variantLabel: row.variant_label }),
   };
 }
 
@@ -906,6 +910,8 @@ function playlistTrackSourceColumns(track: StaticPlaylist["tracks"][number]) {
   return {
     sourceVideoId: track.sourceVideoId ?? null,
     sourceMetadataJson: track.sourceMetadata ? JSON.stringify(track.sourceMetadata) : null,
+    variantKey: track.variantKey ?? null,
+    variantLabel: track.variantLabel ?? null,
   };
 }
 

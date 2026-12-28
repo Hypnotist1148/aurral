@@ -313,8 +313,11 @@ const ServerAuthProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const hasFeature = useCallback(
-    (feature: ApiFeature) => !HOSTED || serverFeatures.has(feature),
-    [serverFeatures],
+    (feature: ApiFeature) => {
+      if (feature === "trackVariants" && bootstrap?.trackVariantsEnabled === false) return false;
+      return !HOSTED || serverFeatures.has(feature);
+    },
+    [bootstrap?.trackVariantsEnabled, serverFeatures],
   );
 
   const hasPermission = useCallback(

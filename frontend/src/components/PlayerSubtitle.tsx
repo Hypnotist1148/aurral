@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { Fragment, type MouseEvent } from "react";
 import { Link } from "react-router";
 
 function PlayerMetaLink({
@@ -24,6 +24,7 @@ function PlayerMetaLink({
 export default function PlayerSubtitle({
   className,
   isPreview,
+  variantLabel,
   artistLabel,
   artistPath,
   albumLabel = "",
@@ -33,6 +34,7 @@ export default function PlayerSubtitle({
 }: {
   className: string;
   isPreview: boolean;
+  variantLabel?: string | null;
   artistLabel: string;
   artistPath: string;
   albumLabel?: string;
@@ -40,14 +42,50 @@ export default function PlayerSubtitle({
   onArtistContextMenu?: (event: MouseEvent<HTMLElement>) => void;
   onAlbumContextMenu?: (event: MouseEvent<HTMLElement>) => void;
 }) {
-  if (!isPreview && !artistLabel && !albumLabel) return null;
+  const variant = String(variantLabel || "").trim();
+  const parts = [
+    ...(isPreview ? [{ key: "preview", node: "Preview" as React.ReactNode }] : []),
+    ...(variant
+      ? [{ key: "variant", node: <span className="global-player__variant">{variant}</span> }]
+      : []),
+    ...(artistLabel
+      ? [
+          {
+            key: "artist",
+            node: (
+              <PlayerMetaLink
+                label={artistLabel}
+                path={artistPath}
+                onContextMenu={onArtistContextMenu}
+              />
+            ),
+          },
+        ]
+      : []),
+    ...(albumLabel
+      ? [
+          {
+            key: "album",
+            node: (
+              <PlayerMetaLink
+                label={albumLabel}
+                path={albumLink}
+                onContextMenu={onAlbumContextMenu}
+              />
+            ),
+          },
+        ]
+      : []),
+  ];
+  if (!parts.length) return null;
   return (
     <span className={className}>
-      {isPreview ? "Preview" : null}
-      {isPreview && (artistLabel || albumLabel) ? " · " : null}
-      <PlayerMetaLink label={artistLabel} path={artistPath} onContextMenu={onArtistContextMenu} />
-      {artistLabel && albumLabel ? " · " : null}
-      <PlayerMetaLink label={albumLabel} path={albumLink} onContextMenu={onAlbumContextMenu} />
+      {parts.map((part, index) => (
+        <Fragment key={part.key}>
+          {index > 0 ? " · " : null}
+          {part.node}
+        </Fragment>
+      ))}
     </span>
   );
 }

@@ -758,14 +758,17 @@ const upsertLibraryTrackStmt = db.prepare<
     string | null,
     string | null,
     string | null,
+    string | null,
+    string | null,
+    string | null,
     number,
     number,
     number,
   ],
   LibraryTracksRow
 >(
-  `INSERT INTO library_tracks (identity_key, mbid, title, artist_name, artist_mbid, artist_mbids_json, metadata_json, monitored, created_at, updated_at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `INSERT INTO library_tracks (identity_key, mbid, title, artist_name, artist_mbid, artist_mbids_json, metadata_json, variant_key, variant_label, recording_key, monitored, created_at, updated_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
    ON CONFLICT(identity_key) DO UPDATE SET
      mbid = COALESCE(excluded.mbid, library_tracks.mbid),
      title = excluded.title,
@@ -773,9 +776,15 @@ const upsertLibraryTrackStmt = db.prepare<
      artist_mbid = COALESCE(excluded.artist_mbid, library_tracks.artist_mbid),
      artist_mbids_json = COALESCE(excluded.artist_mbids_json, library_tracks.artist_mbids_json),
      metadata_json = COALESCE(excluded.metadata_json, library_tracks.metadata_json),
+     variant_key = COALESCE(excluded.variant_key, library_tracks.variant_key),
+     variant_label = COALESCE(excluded.variant_label, library_tracks.variant_label),
+     recording_key = COALESCE(excluded.recording_key, library_tracks.recording_key),
      updated_at = excluded.updated_at
    RETURNING *`,
 );
+
+const sameOptionalValue = (next: string | null, existing: string | null) =>
+  next == null || next === existing;
 
 function isTrackUnchanged(
   existing: LibraryTracksRow,
@@ -786,16 +795,21 @@ function isTrackUnchanged(
     trackArtistMbid: string | null;
     trackArtistMbidsJson: string | null;
     metadataText: string | null;
+    variantKey: string | null;
+    variantLabel: string | null;
+    recordingKey: string | null;
   },
 ) {
   return (
-    (next.trackMbid == null || next.trackMbid === existing.mbid) &&
+    sameOptionalValue(next.trackMbid, existing.mbid) &&
     next.trackTitle === existing.title &&
-    (next.trackArtistName == null || next.trackArtistName === existing.artist_name) &&
-    (next.trackArtistMbid == null || next.trackArtistMbid === existing.artist_mbid) &&
-    (next.trackArtistMbidsJson == null ||
-      next.trackArtistMbidsJson === existing.artist_mbids_json) &&
-    (next.metadataText == null || next.metadataText === existing.metadata_json)
+    sameOptionalValue(next.trackArtistName, existing.artist_name) &&
+    sameOptionalValue(next.trackArtistMbid, existing.artist_mbid) &&
+    sameOptionalValue(next.trackArtistMbidsJson, existing.artist_mbids_json) &&
+    sameOptionalValue(next.metadataText, existing.metadata_json) &&
+    sameOptionalValue(next.variantKey, existing.variant_key) &&
+    sameOptionalValue(next.variantLabel, existing.variant_label) &&
+    sameOptionalValue(next.recordingKey, existing.recording_key)
   );
 }
 
@@ -807,6 +821,9 @@ type UpsertLibraryTrackOptions = {
   artistMbid?: string | null;
   artistMbids?: readonly (string | null | undefined)[] | null;
   metadata?: Record<string, unknown> | null;
+  variantKey?: string | null;
+  variantLabel?: string | null;
+  recordingKey?: string | null;
   monitored?: boolean;
   syncSearch?: boolean;
 };
@@ -831,6 +848,9 @@ function normalizeUpsertTrackInput(options: UpsertLibraryTrackOptions) {
       ? JSON.stringify(normalizedArtistMbids)
       : null,
     metadataText: stringify(options.metadata),
+    variantKey: normalizeText(options.variantKey) || null,
+    variantLabel: normalizeText(options.variantLabel) || null,
+    recordingKey: normalizeText(options.recordingKey) || null,
     monitored: options.monitored !== false,
     syncSearch: options.syncSearch !== false,
   };
@@ -856,6 +876,9 @@ export function upsertLibraryTrack(options: UpsertLibraryTrackOptions) {
       input.trackArtistMbid,
       input.trackArtistMbidsJson,
       input.metadataText,
+      input.variantKey,
+      input.variantLabel,
+      input.recordingKey,
       input.monitored ? 1 : 0,
       timestamp,
       timestamp,
